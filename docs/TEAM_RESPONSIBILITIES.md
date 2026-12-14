@@ -1,4 +1,4 @@
-# PlantPulse AI — Team Responsibilities & Integration Contracts
+# Cognis — Team Responsibilities & Integration Contracts
 
 Hackathon constraints: **5 developers · 3 hours · independent feature branches**.
 

@@ -18,7 +18,7 @@ def get_connection(db_path: str | None = None) -> sqlite3.Connection:
 
 
 def init_db(db_path: str | None = None) -> Path:
-    """Initialize SQLite schema tables required by the PlantPulse AI backend."""
+    """Initialize SQLite schema tables required by the Cognis backend."""
     resolved_path = Path(db_path or get_settings().database_path)
     resolved_path.parent.mkdir(parents=True, exist_ok=True)
 

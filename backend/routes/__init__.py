@@ -1,4 +1,4 @@
-"""API route modules for PlantPulse AI."""
+"""API route modules for Cognis."""
 
 from backend.routes.alerts import router as alerts_router
 from backend.routes.dashboard import router as dashboard_router

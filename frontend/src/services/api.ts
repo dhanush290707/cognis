@@ -1,5 +1,5 @@
 /**
- * Centralized API client for PlantPulse AI.
+ * Centralized API client for Cognis.
  * Supports switching between local mock data and the FastAPI backend via VITE_USE_MOCK_DATA.
  * Owned by: Member 5 — Frontend.
  */

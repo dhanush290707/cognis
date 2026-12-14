@@ -1,6 +1,6 @@
-# PlantPulse AI
+# Cognis
 
-**PlantPulse AI** is an AI-enabled manufacturing production disruption early warning and decision support platform built for a 3-hour, 5-developer TCS hackathon.
+**Cognis** is an AI-enabled manufacturing production disruption early warning and decision support platform built for a 3-hour, 5-developer TCS hackathon.
 
 It combines synthetic manufacturing telemetry, predictive machine learning, anomaly detection, production dependency graph analysis, INR-denominated business impact estimation, what-if intervention simulation, and generative AI operational recommendations.
 
@@ -8,13 +8,13 @@ It combines synthetic manufacturing telemetry, predictive machine learning, anom
 
 ## Architecture Overview
 
-PlantPulse AI uses a modular, single-process Python backend (`FastAPI`) and a `React + TypeScript + Vite` frontend, sharing strict data contracts via `shared/`.
+Cognis uses a modular, single-process Python backend (`FastAPI`) and a `React + TypeScript + Vite` frontend, sharing strict data contracts via `shared/`.
 
 ```text
 React Frontend (Vite :5173)
         │  REST / JSON (VITE_USE_MOCK_DATA toggle)
         ▼
-FastAPI Backend (Uvicorn :8000) ──► SQLite (plantpulse.db)
+FastAPI Backend (Uvicorn :8000) ──► SQLite (cognis.db)
         │
         ├──► Data Engine (telemetry simulator, scenario injection, dataset generator)
         ├──► AI Engine (Random Forest, Isolation Forest, NVIDIA LLM via OpenAI SDK)
@@ -50,7 +50,7 @@ For full details, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 #### macOS / Linux
 ```bash
-cd PlantPulse-AI
+cd Cognis
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
@@ -60,7 +60,7 @@ cp .env.example .env
 
 #### Windows (PowerShell)
 ```powershell
-cd PlantPulse-AI
+cd Cognis
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
@@ -70,7 +70,7 @@ Copy-Item .env.example .env
 
 #### Windows (Command Prompt)
 ```cmd
-cd PlantPulse-AI
+cd Cognis
 python -m venv .venv
 .venv\Scripts\activate.bat
 python -m pip install --upgrade pip
@@ -90,7 +90,7 @@ cp .env.example .env   # On Windows PowerShell: Copy-Item .env.example .env
 
 ## Running the Project
 
-### Start the Backend (from `PlantPulse-AI/` with `.venv` active)
+### Start the Backend (from `Cognis/` with `.venv` active)
 
 ```bash
 uvicorn backend.main:app --reload --host 0.0.0.0 --port 8000
@@ -103,7 +103,7 @@ curl http://localhost:8000/api/health
 
 Interactive Swagger docs: `http://localhost:8000/docs`
 
-### Start the Frontend (from `PlantPulse-AI/frontend/`)
+### Start the Frontend (from `Cognis/frontend/`)
 
 ```bash
 npm run dev
@@ -111,7 +111,7 @@ npm run dev
 
 Frontend URL: `http://localhost:5173`
 
-### Run Smoke Tests (from `PlantPulse-AI/` with `.venv` active)
+### Run Smoke Tests (from `Cognis/` with `.venv` active)
 
 ```bash
 pytest

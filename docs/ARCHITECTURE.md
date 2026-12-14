@@ -1,8 +1,8 @@
-# PlantPulse AI — Architecture
+# Cognis — Architecture
 
 ## 1. Design Goals
 
-PlantPulse AI is structured for a **3-hour, 5-developer hackathon**:
+Cognis is structured for a **3-hour, 5-developer hackathon**:
 
 - **Single Python backend process:** FastAPI runs Data, AI, and Decision engines in-process without microservices, Redis, or Celery overhead.
 - **Strict shared contracts:** Every Python module imports types from `shared/` (`shared/schemas.py`, `shared/enums.py`, `shared/constants.py`), and `frontend/src/types/` mirrors those exact shapes in TypeScript.

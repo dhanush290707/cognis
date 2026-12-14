@@ -1,4 +1,4 @@
-"""Shared enums for PlantPulse AI."""
+"""Shared enums for Cognis."""
 
 from enum import Enum
 

@@ -17,7 +17,7 @@ from shared.schemas import BusinessImpact, PredictionResult
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     """Create a FastAPI TestClient backed by an isolated temporary SQLite file."""
-    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "test_plantpulse.db"))
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "test_cognis.db"))
     monkeypatch.setenv("USE_MOCK_DATA", "true")
     monkeypatch.setenv("NVIDIA_API_KEY", "")
     get_settings.cache_clear()
@@ -86,7 +86,7 @@ def test_health_endpoint(client: TestClient):
     assert response.status_code == 200
     payload = response.json()
     assert payload["status"] == "ok"
-    assert payload["service"] == "PlantPulse AI"
+    assert payload["service"] == "Cognis"
     assert payload["use_mock_data"] is True
     assert payload["nvidia_configured"] is False
     assert payload["database_ready"] is True

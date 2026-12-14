@@ -20,7 +20,7 @@ export function Header({
         </div>
         <div>
           <p className="text-base font-semibold tracking-tight text-white">
-            PlantPulse AI
+            Cognis
           </p>
           <p className="text-xs text-slate-400">
             Manufacturing Disruption Early Warning &amp; Decision Support

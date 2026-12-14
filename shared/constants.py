@@ -1,4 +1,4 @@
-"""Shared domain constants for PlantPulse AI."""
+"""Shared domain constants for Cognis."""
 
 CURRENCY_CODE = "INR"
 DEFAULT_PREDICTION_WINDOW_MINUTES = 60
@@ -35,5 +35,5 @@ ML_FEATURE_COLUMNS = (
 
 # API metadata
 API_PREFIX = "/api"
-APP_NAME = "PlantPulse AI"
+APP_NAME = "Cognis"
 APP_VERSION = "0.1.0"

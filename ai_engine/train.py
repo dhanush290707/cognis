@@ -1,4 +1,4 @@
-"""CPU-compatible ML model training and persistence for PlantPulse AI.
+"""CPU-compatible ML model training and persistence for Cognis.
 
 Owned by: Member 1 — AI/ML Engine.
 """

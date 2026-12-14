@@ -1,4 +1,4 @@
-"""Shared Pydantic schemas and API contracts for PlantPulse AI.
+"""Shared Pydantic schemas and API contracts for Cognis.
 
 All timestamps use ISO 8601 format (UTC recommended), all financial metrics use INR,
 probabilities are bounded in [0.0, 1.0], and measurement units are explicitly documented.

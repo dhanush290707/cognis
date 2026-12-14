@@ -1,4 +1,4 @@
-"""FastAPI application entrypoint for PlantPulse AI.
+"""FastAPI application entrypoint for Cognis.
 
 Owned by: Member 4 — Backend.
 """

@@ -1,1 +1,1 @@
-"""Backend service layer for PlantPulse AI."""
+"""Backend service layer for Cognis."""

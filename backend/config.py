@@ -1,4 +1,4 @@
-"""Environment-backed application configuration for PlantPulse AI.
+"""Environment-backed application configuration for Cognis.
 
 Owned by: Member 4 — Backend.
 """
@@ -20,7 +20,7 @@ class Settings(BaseSettings):
 
     app_env: str = Field(default="development", alias="APP_ENV")
     use_mock_data: bool = Field(default=True, alias="USE_MOCK_DATA")
-    database_path: str = Field(default="./plantpulse.db", alias="DATABASE_PATH")
+    database_path: str = Field(default="./cognis.db", alias="DATABASE_PATH")
     cors_origins: str = Field(default="http://localhost:5173", alias="CORS_ORIGINS")
 
     # NVIDIA OpenAI-compatible API settings (optional during startup)

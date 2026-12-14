@@ -1,4 +1,4 @@
-"""Shared package exporting PlantPulse AI schemas, enums, and constants."""
+"""Shared package exporting Cognis schemas, enums, and constants."""
 
 from shared.constants import (
     API_PREFIX,

@@ -1,4 +1,4 @@
-# PlantPulse AI — Data Schema & ML Dataset Specification
+# Cognis — Data Schema & ML Dataset Specification
 
 Canonical Python models live in `shared/schemas.py` and `shared/enums.py`. Matching TypeScript interfaces live in `frontend/src/types/`.
 

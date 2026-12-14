@@ -1,4 +1,4 @@
-"""Synthetic historical training dataset generator for PlantPulse AI.
+"""Synthetic historical training dataset generator for Cognis.
 
 Owned by: Member 2 — Data Engine.
 """

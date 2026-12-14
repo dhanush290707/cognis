@@ -23,7 +23,7 @@ const MOCK_TIMESTAMP = "2026-12-14T07:30:00Z";
 
 export const mockHealthResponse: HealthResponse = {
   status: "ok",
-  service: "PlantPulse AI",
+  service: "Cognis",
   version: "0.1.0",
   environment: "frontend-mock",
   use_mock_data: true,

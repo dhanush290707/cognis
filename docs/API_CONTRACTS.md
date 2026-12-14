@@ -1,4 +1,4 @@
-# PlantPulse AI — API Contracts
+# Cognis — API Contracts
 
 Base URL (local development): `http://localhost:8000/api`
 
@@ -32,7 +32,7 @@ Immediate liveness, configuration, and SQLite readiness check.
 ```json
 {
   "status": "ok",
-  "service": "PlantPulse AI",
+  "service": "Cognis",
   "version": "0.1.0",
   "environment": "development",
   "use_mock_data": true,
