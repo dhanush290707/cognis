@@ -6,10 +6,12 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from ai_engine.model_loader import ModelArtifactMissingError
 from ai_engine.predict import predict_disruptions
 from backend.config import get_settings
 from backend.main import create_app
 from backend.services.orchestrator import analyze_plant, build_mock_snapshot
+from decision_engine.impact import calculate_business_impact
 from shared.enums import DisruptionType, RiskLevel
 from shared.schemas import BusinessImpact, PredictionResult
 
@@ -137,10 +139,22 @@ def test_mock_endpoints_smoke(client: TestClient):
 
 
 def test_unimplemented_engines_do_not_fake_inference(tmp_path, monkeypatch):
-    """Verify real engine stubs raise NotImplementedError and live mode returns HTTP 501."""
+    """Verify unimplemented stubs raise NotImplementedError, missing models fail loudly, and live mode returns HTTP 501."""
     snapshot = build_mock_snapshot()
+    pred = PredictionResult(
+        entity_id="M-A1",
+        disruption_type=DisruptionType.MACHINE_FAILURE,
+        probability=0.5,
+        anomaly_score=None,
+        prediction_window_minutes=60,
+        risk_level=RiskLevel.MEDIUM,
+        contributing_factors=[],
+        timestamp=snapshot.timestamp,
+    )
+    with pytest.raises(ModelArtifactMissingError):
+        predict_disruptions(snapshot, models_dir=tmp_path / "missing_models")
     with pytest.raises(NotImplementedError):
-        predict_disruptions(snapshot)
+        calculate_business_impact(pred, snapshot)
     with pytest.raises(NotImplementedError):
         analyze_plant(snapshot)
 
