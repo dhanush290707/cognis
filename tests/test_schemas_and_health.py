@@ -10,6 +10,7 @@ from ai_engine.model_loader import ModelArtifactMissingError
 from ai_engine.predict import predict_disruptions
 from backend.config import get_settings
 from backend.main import create_app
+from backend.services.data_service import data_service
 from backend.services.orchestrator import analyze_plant, build_mock_snapshot
 from decision_engine.impact import calculate_business_impact
 from shared.enums import DisruptionType, RiskLevel
@@ -23,11 +24,13 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("USE_MOCK_DATA", "true")
     monkeypatch.setenv("NVIDIA_API_KEY", "")
     get_settings.cache_clear()
+    data_service.reset_mock_state()
 
     app = create_app()
     with TestClient(app) as test_client:
         yield test_client
 
+    data_service.reset_mock_state()
     get_settings.cache_clear()
 
 
@@ -139,7 +142,7 @@ def test_mock_endpoints_smoke(client: TestClient):
 
 
 def test_unimplemented_engines_do_not_fake_inference(tmp_path, monkeypatch):
-    """Verify unimplemented stubs raise NotImplementedError, missing models fail loudly, and live mode returns HTTP 501."""
+    """Verify incomplete modules raise NotImplementedError, missing models fail loudly, and live mode returns HTTP 501."""
     snapshot = build_mock_snapshot()
     pred = PredictionResult(
         entity_id="M-A1",

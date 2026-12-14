@@ -1,16 +1,57 @@
-"""SQLite database initialization and connection helpers.
+"""SQLite database initialization, raw connection, and SQLAlchemy session helpers.
 
 Owned by: Member 4 — Backend.
 """
 
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
+
+from sqlalchemy import create_engine
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session, sessionmaker
 
 from backend.config import get_settings
+from backend.models.database_models import Base
+
+_ENGINES: dict[str, Engine] = {}
+
+
+def _resolve_db_path(db_path: str | None = None) -> Path:
+    return Path(db_path or get_settings().database_path).resolve()
+
+
+def get_engine(db_path: str | None = None) -> Engine:
+    """Return a SQLAlchemy Engine bound to the configured SQLite database file."""
+    resolved = _resolve_db_path(db_path)
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    key = str(resolved)
+    engine = _ENGINES.get(key)
+    if engine is None:
+        engine = create_engine(
+            f"sqlite:///{resolved.as_posix()}",
+            connect_args={"check_same_thread": False},
+            future=True,
+        )
+        _ENGINES[key] = engine
+    return engine
+
+
+@contextmanager
+def get_session(db_path: str | None = None) -> Iterator[Session]:
+    """Provide a transactional SQLAlchemy Session scoped to the current request/operation."""
+    engine = get_engine(db_path)
+    SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    session = SessionLocal()
+    try:
+        yield session
+    finally:
+        session.close()
 
 
 def get_connection(db_path: str | None = None) -> sqlite3.Connection:
-    """Open a SQLite connection with Row factory enabled."""
+    """Open a raw SQLite connection with Row factory enabled."""
     resolved_path = db_path or get_settings().database_path
     conn = sqlite3.connect(resolved_path)
     conn.row_factory = sqlite3.Row
@@ -18,59 +59,11 @@ def get_connection(db_path: str | None = None) -> sqlite3.Connection:
 
 
 def init_db(db_path: str | None = None) -> Path:
-    """Initialize SQLite schema tables required by the Cognis backend."""
+    """Initialize SQLite schema tables required by the Cognis / PlantPulse AI backend."""
     resolved_path = Path(db_path or get_settings().database_path)
     resolved_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with get_connection(str(resolved_path)) as conn:
-        cursor = conn.cursor()
-        cursor.execute(
-            """
-            CREATE TABLE IF NOT EXISTS plant_snapshots (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                timestamp TEXT NOT NULL,
-                payload_json TEXT NOT NULL,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )
-            """
-        )
-        cursor.execute(
-            """
-            CREATE TABLE IF NOT EXISTS disruption_alerts (
-                alert_id TEXT PRIMARY KEY,
-                entity_id TEXT NOT NULL,
-                disruption_type TEXT NOT NULL,
-                risk_level TEXT NOT NULL,
-                status TEXT NOT NULL,
-                payload_json TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            )
-            """
-        )
-        cursor.execute(
-            """
-            CREATE TABLE IF NOT EXISTS intervention_approvals (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                alert_id TEXT NOT NULL,
-                intervention_id TEXT NOT NULL,
-                approved_by TEXT NOT NULL,
-                notes TEXT,
-                simulated_only INTEGER NOT NULL DEFAULT 1,
-                approved_at TEXT NOT NULL
-            )
-            """
-        )
-        cursor.execute(
-            """
-            CREATE TABLE IF NOT EXISTS scenario_events (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                scenario_type TEXT NOT NULL,
-                entity_id TEXT NOT NULL,
-                severity REAL NOT NULL,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )
-            """
-        )
-        conn.commit()
+    engine = get_engine(str(resolved_path))
+    Base.metadata.create_all(bind=engine)
 
     return resolved_path

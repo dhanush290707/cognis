@@ -61,11 +61,9 @@ def analyze_plant(snapshot: PlantSnapshot) -> list[DisruptionAlert]:
     Raises:
         NotImplementedError: Until Members 1, 2, 3, and 4 complete integration.
     """
-    # TODO (Member 4): Wire data_engine, ai_engine, and decision_engine here.
-    # Never silently substitute mock predictions when real inference fails.
-    raise NotImplementedError(
-        "TODO (Member 4): Implement analyze_plant(snapshot) orchestration in backend/services/orchestrator.py."
-    )
+    from backend.services.integration_service import analyze_snapshot_live
+
+    return analyze_snapshot_live(snapshot)
 
 
 # ---------------------------------------------------------------------------
