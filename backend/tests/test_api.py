@@ -195,23 +195,33 @@ def test_workflow_machines_and_error_handling(api_client):
     assert invalid_scenario.json()["error"] == "validation_error"
 
 
-def test_live_mode_reports_501_when_engines_not_implemented(tmp_path, monkeypatch):
-    """Verify live mode serves telemetry & AI alerts while pending Decision routes return 501."""
+def test_live_mode_executes_complete_pipeline_without_501(tmp_path, monkeypatch):
+    """Verify live mode executes Data, AI, and Decision engines end to end with zero 501s."""
+    from data_engine.simulator import reset_simulation
+
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "live.db"))
     monkeypatch.setenv("USE_MOCK_DATA", "false")
+    monkeypatch.setenv("NVIDIA_API_KEY", "")
     get_settings.cache_clear()
+    reset_simulation()
 
-    app = create_app()
-    with TestClient(app) as client:
-        dash = client.get("/api/dashboard")
-        assert dash.status_code == 200
-        dash_body = dash.json()
-        assert dash_body["is_mock"] is False
-        assert dash_body["data_source"] == "live_data_and_ai_decision_pending"
-        assert len(dash_body["snapshot"]["machine_readings"]) == 9
+    try:
+        app = create_app()
+        with TestClient(app) as client:
+            dash = client.get("/api/dashboard")
+            assert dash.status_code == 200
+            dash_body = dash.json()
+            assert dash_body["is_mock"] is False
+            assert dash_body["data_source"] == "live_pipeline"
+            assert len(dash_body["snapshot"]["machine_readings"]) == 9
 
-        wf = client.post("/api/workflow/run")
-        assert wf.status_code == 501
-        assert wf.json()["error"] == "module_not_implemented"
-
-    get_settings.cache_clear()
+            wf = client.post("/api/workflow/run")
+            assert wf.status_code == 200
+            wf_body = wf.json()
+            assert wf_body["is_mock"] is False
+            assert wf_body["data_source"] == "live_pipeline"
+            assert wf_body["metadata"]["decision_engine_pending"] is False
+            assert wf_body["steps_completed"][-1] == "10_response_ready"
+    finally:
+        reset_simulation()
+        get_settings.cache_clear()

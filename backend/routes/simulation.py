@@ -27,6 +27,7 @@ def trigger_scenario(payload: ScenarioRequest) -> ScenarioResponse:
         scenario_type=payload.scenario_type,
         entity_id=payload.entity_id,
         severity=payload.severity,
+        request_id=payload.request_id,
     )
 
 

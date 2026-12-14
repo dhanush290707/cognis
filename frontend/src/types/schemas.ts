@@ -190,6 +190,7 @@ export interface ScenarioRequest {
   scenario_type: ScenarioType;
   entity_id: string;
   severity?: number;
+  request_id?: string;
 }
 
 export interface ScenarioResponse {

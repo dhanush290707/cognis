@@ -13,13 +13,18 @@ Implements the 10-step PlantPulse AI / Cognis workflow:
 10. Return complete structured response to FastAPI routes and React frontend.
 """
 
+from collections import OrderedDict
 from datetime import datetime, timezone
+from pathlib import Path
+import threading
 
 from fastapi import HTTPException, status
 
 from ai_engine.llm import HUMAN_REVIEW_INTERVENTION_ID, can_approve_intervention_id
 from backend.config import get_settings
 from backend.database import get_session, init_db
+from decision_engine.impact import calculate_portfolio_exposure_inr
+from decision_engine.what_if import select_best_intervention
 from backend.models.database_models import (
     get_alert_record,
     get_intervention_history,
@@ -66,12 +71,7 @@ def compute_kpis(snapshot: PlantSnapshot, alerts: list[DisruptionAlert]) -> Dash
         for m in snapshot.machine_readings
         if m.machine_status in (MachineStatus.CRITICAL, MachineStatus.DOWN)
     )
-    total_expected_loss = sum(
-        a.business_impact.expected_financial_loss
-        if a.business_impact.expected_financial_loss is not None
-        else a.business_impact.estimated_financial_loss
-        for a in open_alerts
-    )
+    total_expected_loss = calculate_portfolio_exposure_inr(open_alerts)
     return DashboardKPIs(
         overall_oee_percent=min(100.0, max(0.0, oee_approx)),
         active_alerts_count=len(open_alerts),
@@ -112,12 +112,19 @@ def analyze_snapshot_live(snapshot: PlantSnapshot) -> list[DisruptionAlert]:
 class IntegrationService:
     """Single orchestration facade used by all FastAPI routes."""
 
+    _MAX_SCENARIO_IDEMPOTENCY_ENTRIES = 128
+
+    def __init__(self) -> None:
+        self._scenario_lock = threading.Lock()
+        self._scenario_idempotency: OrderedDict[tuple[str, str], ScenarioResponse] = OrderedDict()
+
     def run_end_to_end_workflow(
         self,
         allow_mock: bool | None = None,
         snapshot_override: PlantSnapshot | None = None,
         persist: bool = True,
         require_decision: bool = True,
+        generate_recommendations: bool = True,
     ) -> WorkflowResponse:
         """Execute all 10 steps of the PlantPulse AI workflow and return complete results."""
         settings = get_settings()
@@ -168,11 +175,15 @@ class IntegrationService:
                 scenario_epochs = get_latest_scenario_epochs_by_entity(session)
         alerts = self._assign_episode_alert_ids(alerts, scenario_epochs)
 
-        # STEP 8: Generate AI natural-language recommendation for high-priority alerts
+        # STEP 8: Generate AI natural-language recommendation only when explicitly requested
         enriched_alerts: list[DisruptionAlert] = []
+        rec_sources: dict[str, str] = {}
         if decision_pending:
             enriched_alerts = list(alerts)
             steps_completed.append("8_ai_recommendations_pending_decision_engine")
+        elif not generate_recommendations:
+            enriched_alerts = list(alerts)
+            steps_completed.append("8_ai_recommendations_deferred")
         else:
             for idx, alert in enumerate(alerts):
                 should_explain = (
@@ -181,13 +192,14 @@ class IntegrationService:
                 )
                 if should_explain and alert.recommendation is None:
                     try:
-                        rec, rec_is_mock, _ = ai_service.generate_recommendation(
+                        rec, rec_is_mock, rec_source = ai_service.generate_recommendation(
                             alert.prediction,
                             alert.business_impact,
                             alert.interventions,
                             allow_mock=use_mock,
                         )
                         is_mock = is_mock or rec_is_mock
+                        rec_sources[alert.alert_id] = rec_source
                         alert = alert.model_copy(update={"recommendation": rec})
                     except NotImplementedError:
                         # Live ML/Decision succeeded while optional LLM is unimplemented
@@ -229,6 +241,7 @@ class IntegrationService:
                 "ai_source_detail": ai_source,
                 "decision_source_detail": dec_source,
                 "decision_engine_pending": decision_pending,
+                "recommendation_sources": rec_sources,
             },
         )
 
@@ -309,8 +322,11 @@ class IntegrationService:
         return alerts
 
     def get_dashboard(self) -> DashboardResponse:
-        """Build DashboardResponse via the end-to-end workflow (allows pending Decision Engine)."""
-        wf = self.run_end_to_end_workflow(require_decision=False)
+        """Build DashboardResponse cleanly without triggering blocking LLM calls during polling."""
+        wf = self.run_end_to_end_workflow(
+            require_decision=False,
+            generate_recommendations=False,
+        )
         return DashboardResponse(
             is_mock=wf.is_mock,
             data_source=wf.data_source,
@@ -326,8 +342,11 @@ class IntegrationService:
         return machines, is_mock, label
 
     def get_alerts(self) -> tuple[list[DisruptionAlert], bool, str]:
-        """Run pipeline and return prioritized DisruptionAlerts (allows pending Decision Engine)."""
-        wf = self.run_end_to_end_workflow(require_decision=False)
+        """Run deterministic pipeline and return DisruptionAlerts without blocking on NVIDIA."""
+        wf = self.run_end_to_end_workflow(
+            require_decision=False,
+            generate_recommendations=False,
+        )
         return wf.alerts, wf.is_mock, wf.data_source
 
     def get_alert_impact(self, alert_id: str) -> AlertImpactResponse | None:
@@ -367,36 +386,65 @@ class IntegrationService:
         scenario_type: ScenarioType,
         entity_id: str,
         severity: float = 0.85,
+        request_id: str | None = None,
     ) -> ScenarioResponse:
-        """Inject disruption scenario in Data Engine and execute full 10-step analysis."""
-        settings = get_settings()
-        init_db(settings.database_path)
-        with get_session(settings.database_path) as session:
-            record_scenario_event(session, scenario_type.value, entity_id, severity)
+        """Inject disruption scenario and run deterministic AI + Decision analysis quickly.
 
-        snapshot, is_mock, _ = data_service.inject_scenario(
-            scenario_type=scenario_type,
-            entity_id=entity_id,
-            severity=severity,
+        NVIDIA recommendations are generated asynchronously/independently via ``POST /api/recommend``
+        so scenario injection remains fast and decoupled from external LLM latency. Supplying
+        ``request_id`` prevents duplicate scenario injection if a client times out after the
+        backend has already processed the request.
+        """
+        settings = get_settings()
+        normalized_req_id = request_id.strip() if request_id else ""
+        cache_key = (
+            (str(Path(settings.database_path).resolve()), normalized_req_id)
+            if normalized_req_id
+            else None
         )
-        wf = self.run_end_to_end_workflow(
-            allow_mock=is_mock,
-            snapshot_override=snapshot,
-            persist=True,
-            require_decision=False,
-        )
-        return ScenarioResponse(
-            is_mock=wf.is_mock,
-            data_source=wf.data_source,
-            scenario_type=scenario_type,
-            entity_id=entity_id,
-            message=(
-                f"{'Mock ' if wf.is_mock else ''}Scenario '{scenario_type.value}' "
-                f"injected for '{entity_id}'."
-            ),
-            snapshot=wf.snapshot,
-            generated_alerts=wf.alerts,
-        )
+
+        with self._scenario_lock:
+            if cache_key is not None and cache_key in self._scenario_idempotency:
+                self._scenario_idempotency.move_to_end(cache_key)
+                return self._scenario_idempotency[cache_key]
+
+            init_db(settings.database_path)
+            with get_session(settings.database_path) as session:
+                record_scenario_event(session, scenario_type.value, entity_id, severity)
+
+            snapshot, is_mock, _ = data_service.inject_scenario(
+                scenario_type=scenario_type,
+                entity_id=entity_id,
+                severity=severity,
+            )
+            wf = self.run_end_to_end_workflow(
+                allow_mock=is_mock,
+                snapshot_override=snapshot,
+                persist=True,
+                require_decision=False,
+                generate_recommendations=False,
+            )
+            response = ScenarioResponse(
+                is_mock=wf.is_mock,
+                data_source=wf.data_source,
+                scenario_type=scenario_type,
+                entity_id=entity_id,
+                message=(
+                    f"{'Mock ' if wf.is_mock else ''}Scenario '{scenario_type.value}' "
+                    f"injected for '{entity_id}'."
+                ),
+                snapshot=wf.snapshot,
+                generated_alerts=wf.alerts,
+            )
+            if cache_key is not None:
+                self._scenario_idempotency[cache_key] = response
+                self._scenario_idempotency.move_to_end(cache_key)
+                while (
+                    len(self._scenario_idempotency)
+                    > self._MAX_SCENARIO_IDEMPOTENCY_ENTRIES
+                ):
+                    self._scenario_idempotency.popitem(last=False)
+            return response
 
     def simulate_what_if(
         self,
@@ -430,11 +478,7 @@ class IntegrationService:
             allowed = set(intervention_ids)
             interventions = [i for i in interventions if i.intervention_id in allowed]
 
-        best = max(
-            (i for i in interventions if i.feasible),
-            key=lambda item: item.estimated_savings,
-            default=None,
-        )
+        best = select_best_intervention(interventions)
         baseline = (
             alert.business_impact.expected_financial_loss
             if alert.business_impact.expected_financial_loss is not None
@@ -470,7 +514,7 @@ class IntegrationService:
             sim = self.simulate_what_if(alert_id)
             interventions = sim.interventions if sim else []
 
-        rec, is_mock, _ = ai_service.generate_recommendation(
+        rec, is_mock, rec_source = ai_service.generate_recommendation(
             alert.prediction,
             alert.business_impact,
             interventions,
@@ -478,10 +522,13 @@ class IntegrationService:
         with get_session(settings.database_path) as session:
             update_alert_recommendation(session, alert_id, rec)
 
+        resolved_source = (
+            "mock_scaffold_data" if (is_mock or settings.use_mock_data) else rec_source
+        )
         return (
             rec,
             is_mock or settings.use_mock_data,
-            "mock_scaffold_data" if (is_mock or settings.use_mock_data) else "ai_engine_llm",
+            resolved_source,
         )
 
     def approve_intervention(

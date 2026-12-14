@@ -278,6 +278,10 @@ class ScenarioRequest(BaseModel):
     scenario_type: ScenarioType
     entity_id: str = Field(..., description="Target machine, material, shift, or production line ID.")
     severity: float = Field(default=0.8, ge=0.1, le=1.0, description="Optional scenario severity factor (0.1-1.0).")
+    request_id: str | None = Field(
+        default=None,
+        description="Optional client idempotency key to prevent duplicate injection on timeout/retry.",
+    )
 
 
 class ScenarioResponse(BaseModel):

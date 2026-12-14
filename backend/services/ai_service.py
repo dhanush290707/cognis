@@ -26,6 +26,9 @@ MOCK_ADAPTER_SOURCE = "mock_adapter"
 try:
     from ai_engine.anomaly import detect_anomalies as _real_detect_anomalies
     from ai_engine.llm import generate_recommendation as _real_generate_recommendation
+    from ai_engine.llm import (
+        generate_recommendation_with_diagnostics as _real_generate_recommendation_with_diagnostics,
+    )
     from ai_engine.pipeline import predict_disruptions as _real_unified_predict
     from ai_engine.pipeline import run_ai_pipeline as _real_run_ai_pipeline
     from ai_engine.predict import predict_disruptions as _real_predict_disruptions
@@ -34,6 +37,7 @@ try:
 except ImportError:
     _real_detect_anomalies = None
     _real_generate_recommendation = None
+    _real_generate_recommendation_with_diagnostics = None
     _real_unified_predict = None
     _real_run_ai_pipeline = None
     _real_predict_disruptions = None
@@ -117,6 +121,17 @@ class AIService:
                 True,
                 MOCK_ADAPTER_SOURCE,
             )
+
+        if _AI_ENGINE_IMPORTED and _real_generate_recommendation_with_diagnostics is not None:
+            result = _real_generate_recommendation_with_diagnostics(
+                prediction, impact, interventions
+            )
+            source = (
+                "ai_engine_llm"
+                if result.source == "nvidia_llm"
+                else "deterministic_fallback"
+            )
+            return result.recommendation, False, source
 
         if _AI_ENGINE_IMPORTED and _real_generate_recommendation is not None:
             rec = _real_generate_recommendation(prediction, impact, interventions)

@@ -102,6 +102,14 @@ export function sortAlertsBySeverity(
       RISK_ORDER[b.prediction.risk_level] - RISK_ORDER[a.prediction.risk_level];
     if (riskDiff !== 0) return riskDiff;
 
+    const aExposure =
+      a.business_impact.expected_financial_loss ??
+      a.business_impact.estimated_financial_loss;
+    const bExposure =
+      b.business_impact.expected_financial_loss ??
+      b.business_impact.estimated_financial_loss;
+    if (aExposure !== bExposure) return bExposure - aExposure;
+
     const aProb = a.prediction.probability ?? -1;
     const bProb = b.prediction.probability ?? -1;
     if (aProb !== bProb) return bProb - aProb;
@@ -181,6 +189,7 @@ export function inferRecommendationProvenance(
   }
 
   if (
+    explicitSource === "deterministic_fallback" ||
     rec.recommended_intervention_id === HUMAN_REVIEW_INTERVENTION_ID ||
     rec.reasoning.includes(
       "Root causes remain unverified hypotheses pending physical inspection"
@@ -189,7 +198,11 @@ export function inferRecommendationProvenance(
     return "deterministic_fallback";
   }
 
-  if (explicitSource === "ai_engine_llm") {
+  if (
+    explicitSource === "ai_engine_llm" ||
+    explicitSource === "nvidia_llm" ||
+    explicitSource === "live_pipeline"
+  ) {
     return "nvidia_nemotron";
   }
 

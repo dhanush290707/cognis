@@ -26,6 +26,7 @@ MOCK_ADAPTER_SOURCE = "mock_adapter"
 try:
     from decision_engine.dependency_graph import (
         build_dependency_graph as _real_build_dependency_graph,
+        get_dependency_path as _real_get_dependency_path,
     )
     from decision_engine.impact import (
         calculate_business_impact as _real_calculate_business_impact,
@@ -41,6 +42,7 @@ try:
     _DECISION_ENGINE_IMPORTED = True
 except ImportError:
     _real_build_dependency_graph = None
+    _real_get_dependency_path = None
     _real_calculate_business_impact = None
     _real_evaluate_disruptions = None
     _real_prioritize_alerts = None
@@ -54,17 +56,13 @@ class DecisionService:
     def build_graph(self, snapshot: PlantSnapshot, allow_mock: bool | None = None) -> nx.DiGraph:
         """Build the plant dependency graph using Decision Engine or NetworkX adapter."""
         use_mock = get_settings().use_mock_data if allow_mock is None else allow_mock
+        if use_mock:
+            return self._build_mock_graph(snapshot)
         if _DECISION_ENGINE_IMPORTED and _real_build_dependency_graph is not None:
-            try:
-                return _real_build_dependency_graph(snapshot)
-            except NotImplementedError:
-                if not use_mock:
-                    raise
-        if not use_mock:
-            raise NotImplementedError(
-                "Decision Engine (decision_engine.dependency_graph.build_dependency_graph) is not yet implemented."
-            )
-        return self._build_mock_graph(snapshot)
+            return _real_build_dependency_graph(snapshot)
+        raise NotImplementedError(
+            "Decision Engine (decision_engine.dependency_graph.build_dependency_graph) is not yet implemented."
+        )
 
     def calculate_impact(
         self,
@@ -74,25 +72,32 @@ class DecisionService:
     ) -> tuple[BusinessImpact, list[str], bool, str]:
         """Compute BusinessImpact and cascading dependency path for a prediction."""
         use_mock = get_settings().use_mock_data if allow_mock is None else allow_mock
-        if _DECISION_ENGINE_IMPORTED and _real_calculate_business_impact is not None:
-            try:
-                impact = _real_calculate_business_impact(prediction, snapshot)
-                path = self._extract_dependency_path(
-                    self.build_graph(snapshot, allow_mock=use_mock), prediction.entity_id
+        if use_mock:
+            graph = self._build_mock_graph(snapshot)
+            impact, path = self._mock_calculate_impact(prediction, snapshot, graph)
+            return impact, path, True, MOCK_ADAPTER_SOURCE
+
+        if (
+            _DECISION_ENGINE_IMPORTED
+            and _real_calculate_business_impact is not None
+            and _real_build_dependency_graph is not None
+        ):
+            graph = _real_build_dependency_graph(snapshot)
+            impact = _real_calculate_business_impact(prediction, snapshot, graph=graph)
+            if _real_get_dependency_path is not None:
+                path = _real_get_dependency_path(
+                    graph,
+                    prediction.entity_id,
+                    disruption_type=prediction.disruption_type,
+                    active_orders_only=True,
                 )
-                return impact, path, False, "decision_engine"
-            except NotImplementedError:
-                if not use_mock:
-                    raise
+            else:
+                path = self._extract_dependency_path(graph, prediction.entity_id)
+            return impact, path, False, "decision_engine"
 
-        if not use_mock:
-            raise NotImplementedError(
-                "Decision Engine (decision_engine.impact.calculate_business_impact) is not yet implemented."
-            )
-
-        graph = self._build_mock_graph(snapshot)
-        impact, path = self._mock_calculate_impact(prediction, snapshot, graph)
-        return impact, path, True, MOCK_ADAPTER_SOURCE
+        raise NotImplementedError(
+            "Decision Engine (decision_engine.impact.calculate_business_impact) is not yet implemented."
+        )
 
     def simulate_interventions(
         self,
@@ -103,20 +108,20 @@ class DecisionService:
     ) -> tuple[list[Intervention], bool, str]:
         """Generate and compare feasible preventive interventions."""
         use_mock = get_settings().use_mock_data if allow_mock is None else allow_mock
-        if _DECISION_ENGINE_IMPORTED and _real_simulate_interventions is not None:
-            try:
-                options = _real_simulate_interventions(prediction, impact, snapshot)
-                return options, False, "decision_engine"
-            except NotImplementedError:
-                if not use_mock:
-                    raise
-
-        if not use_mock:
-            raise NotImplementedError(
-                "Decision Engine (decision_engine.what_if.simulate_interventions) is not yet implemented."
+        if use_mock:
+            return (
+                self._mock_simulate_interventions(prediction, impact, snapshot),
+                True,
+                MOCK_ADAPTER_SOURCE,
             )
 
-        return self._mock_simulate_interventions(prediction, impact, snapshot), True, MOCK_ADAPTER_SOURCE
+        if _DECISION_ENGINE_IMPORTED and _real_simulate_interventions is not None:
+            options = _real_simulate_interventions(prediction, impact, snapshot)
+            return options, False, "decision_engine"
+
+        raise NotImplementedError(
+            "Decision Engine (decision_engine.what_if.simulate_interventions) is not yet implemented."
+        )
 
     def evaluate_disruptions(
         self,
@@ -126,16 +131,10 @@ class DecisionService:
     ) -> tuple[list[DisruptionAlert], bool, str]:
         """Convert PredictionResults into prioritized DisruptionAlert objects."""
         use_mock = get_settings().use_mock_data if allow_mock is None else allow_mock
-
-        if _DECISION_ENGINE_IMPORTED and _real_evaluate_disruptions is not None:
-            try:
+        if not use_mock:
+            if _DECISION_ENGINE_IMPORTED and _real_evaluate_disruptions is not None:
                 alerts = _real_evaluate_disruptions(predictions, snapshot)
                 return alerts, False, "decision_engine"
-            except NotImplementedError:
-                if not use_mock:
-                    raise
-
-        if not use_mock:
             raise NotImplementedError(
                 "Decision Engine (decision_engine.pipeline.evaluate_disruptions) is not yet implemented."
             )
@@ -173,14 +172,9 @@ class DecisionService:
     ) -> list[DisruptionAlert]:
         """Rank DisruptionAlert objects by expected loss and urgency."""
         use_mock = get_settings().use_mock_data if allow_mock is None else allow_mock
-        if _DECISION_ENGINE_IMPORTED and _real_prioritize_alerts is not None:
-            try:
-                return _real_prioritize_alerts(alerts)
-            except NotImplementedError:
-                if not use_mock:
-                    raise
-
         if not use_mock:
+            if _DECISION_ENGINE_IMPORTED and _real_prioritize_alerts is not None:
+                return _real_prioritize_alerts(alerts)
             raise NotImplementedError(
                 "Decision Engine (decision_engine.risk.prioritize_alerts) is not yet implemented."
             )

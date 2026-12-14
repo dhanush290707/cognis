@@ -73,6 +73,7 @@ interface CognisContextValue {
 
   loading: boolean;
   refreshing: boolean;
+  scenarioSubmitting: boolean;
   pollingEnabled: boolean;
   setPollingEnabled: (enabled: boolean) => void;
   lastUpdated: string | null;
@@ -99,6 +100,13 @@ const CognisContext = createContext<CognisContextValue | null>(null);
 
 const MAX_SESSION_POINTS = 30;
 const POLL_INTERVAL_MS = 15000;
+
+function createScenarioRequestId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `scen-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 function isAbortError(err: unknown): boolean {
   return err instanceof DOMException && err.name === "AbortError";
@@ -183,6 +191,7 @@ export function CognisProvider({ children }: { children: ReactNode }) {
 
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [scenarioSubmitting, setScenarioSubmitting] = useState<boolean>(false);
   const [pollingEnabled, setPollingEnabled] = useState<boolean>(false);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [connectionStatus, setConnectionStatus] =
@@ -195,6 +204,10 @@ export function CognisProvider({ children }: { children: ReactNode }) {
 
   const refreshControllerRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef<number>(0);
+  const scenarioInFlightRef = useRef<boolean>(false);
+  const recInFlightRef = useRef<Set<string>>(new Set());
+  const alertsRef = useRef<DisruptionAlert[]>([]);
+  alertsRef.current = alerts;
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -421,84 +434,13 @@ export function CognisProvider({ children }: { children: ReactNode }) {
     };
   }, [pollingEnabled, refreshAll]);
 
-  const triggerScenario = useCallback(
-    async (payload: ScenarioRequest): Promise<ScenarioResponse> => {
-      const response = await api.injectScenario(payload);
-      const isPartialPending =
-        response.data_source === "live_data_and_ai_decision_pending";
-      setDecisionEnginePending(isPartialPending);
-      setPendingReason(
-        isPartialPending
-          ? "Live scenario injected and analyzed by AI Engine; Decision Engine financial impact and interventions are pending integration."
-          : null
-      );
-      syncDerivedState(
-        response.snapshot,
-        response.snapshot.machine_readings,
-        response.generated_alerts,
-        response.is_mock,
-        response.data_source
-      );
-      const targetAlert =
-        response.generated_alerts.find(
-          (a) =>
-            a.prediction.entity_id === payload.entity_id &&
-            a.status === "open"
-        ) ??
-        response.generated_alerts.find(
-          (a) => a.prediction.entity_id === payload.entity_id
-        ) ??
-        response.generated_alerts[0];
-      if (targetAlert) {
-        setSelectedAlertId(targetAlert.alert_id);
-      }
-      setImpactCache({});
-      setSimulationCache({});
-      setLastUpdated(new Date().toISOString());
-      pushToast({
-        tone: "success",
-        title: "Scenario Injected",
-        description: response.message,
-      });
-      // Background refresh KPIs cleanly
-      void refreshAll({ silent: true });
-      return response;
-    },
-    [pushToast, refreshAll, syncDerivedState]
-  );
-
-  const loadDecisionDetails = useCallback(async (alertId: string) => {
-    setDecisionLoadingMap((prev) => ({ ...prev, [alertId]: true }));
-    try {
-      const [impactRes, simRes] = await Promise.allSettled([
-        api.getAlertImpact(alertId),
-        api.simulateInterventions({ alert_id: alertId }),
-      ]);
-
-      if (impactRes.status === "fulfilled") {
-        setImpactCache((prev) => ({ ...prev, [alertId]: impactRes.value }));
-      }
-      if (simRes.status === "fulfilled") {
-        setSimulationCache((prev) => ({ ...prev, [alertId]: simRes.value }));
-      }
-
-      const pendingErr = [impactRes, simRes].find(
-        (r): r is PromiseRejectedResult =>
-          r.status === "rejected" &&
-          r.reason instanceof ApiClientError &&
-          r.reason.isModuleNotImplemented
-      );
-      if (pendingErr) {
-        setDecisionEnginePending(true);
-        setPendingReason((pendingErr.reason as ApiClientError).message);
-      }
-    } finally {
-      setDecisionLoadingMap((prev) => ({ ...prev, [alertId]: false }));
-    }
-  }, []);
-
   const requestRecommendation = useCallback(
     async (alertId: string) => {
+      if (recInFlightRef.current.has(alertId)) {
+        return;
+      }
+      recInFlightRef.current.add(alertId);
+
       setRecommendationMap((prev) => ({
         ...prev,
         [alertId]: {
@@ -511,7 +453,7 @@ export function CognisProvider({ children }: { children: ReactNode }) {
 
       try {
         const res = await api.generateRecommendation({ alert_id: alertId });
-        const targetAlert = alerts.find((a) => a.alert_id === alertId);
+        const targetAlert = alertsRef.current.find((a) => a.alert_id === alertId);
         const placeholderAlert: DisruptionAlert = targetAlert
           ? { ...targetAlert, recommendation: res.recommendation }
           : {
@@ -587,10 +529,135 @@ export function CognisProvider({ children }: { children: ReactNode }) {
           title: "Recommendation Failed",
           description: message,
         });
+      } finally {
+        recInFlightRef.current.delete(alertId);
       }
     },
-    [alerts, pushToast]
+    [pushToast]
   );
+
+  const triggerScenario = useCallback(
+    async (payload: ScenarioRequest): Promise<ScenarioResponse> => {
+      if (scenarioInFlightRef.current) {
+        throw new ApiClientError({
+          message: "Scenario injection is already in progress.",
+          status: 409,
+          errorCode: "scenario_in_progress",
+          path: "/scenario",
+        });
+      }
+
+      scenarioInFlightRef.current = true;
+      setScenarioSubmitting(true);
+      const requestPayload: ScenarioRequest = {
+        ...payload,
+        request_id: payload.request_id ?? createScenarioRequestId(),
+      };
+
+      try {
+        const response = await api.injectScenario(requestPayload);
+        const isPartialPending =
+          response.data_source === "live_data_and_ai_decision_pending";
+        setDecisionEnginePending(isPartialPending);
+        setPendingReason(
+          isPartialPending
+            ? "Live scenario injected and analyzed by AI Engine; Decision Engine financial impact and interventions are pending integration."
+            : null
+        );
+        syncDerivedState(
+          response.snapshot,
+          response.snapshot.machine_readings,
+          response.generated_alerts,
+          response.is_mock,
+          response.data_source
+        );
+        const targetAlert =
+          response.generated_alerts.find(
+            (a) =>
+              a.prediction.entity_id === payload.entity_id &&
+              a.status === "open"
+          ) ??
+          response.generated_alerts.find(
+            (a) => a.prediction.entity_id === payload.entity_id
+          ) ??
+          response.generated_alerts[0];
+        if (targetAlert) {
+          setSelectedAlertId(targetAlert.alert_id);
+        }
+        setImpactCache({});
+        setSimulationCache({});
+        setLastUpdated(new Date().toISOString());
+        pushToast({
+          tone: "success",
+          title: "Scenario Injected",
+          description: response.message,
+        });
+
+        // Refresh KPI totals quickly without blocking scenario completion
+        void refreshAll({ silent: true });
+
+        // Independently trigger asynchronous AI recommendation if needed
+        if (
+          targetAlert &&
+          !isPartialPending &&
+          !targetAlert.recommendation &&
+          targetAlert.interventions.length > 0
+        ) {
+          void requestRecommendation(targetAlert.alert_id);
+        }
+
+        return response;
+      } catch (err) {
+        if (err instanceof ApiClientError && err.isTimeout) {
+          // Synchronize frontend state with backend in case the server completed processing
+          await refreshAll({ silent: true });
+          throw new ApiClientError({
+            message: `${err.message} Frontend synchronized with latest backend plant state to prevent duplicate injection.`,
+            status: err.status,
+            errorCode: err.errorCode,
+            path: err.path,
+            details: err.details,
+            isTimeout: true,
+          });
+        }
+        throw err;
+      } finally {
+        scenarioInFlightRef.current = false;
+        setScenarioSubmitting(false);
+      }
+    },
+    [pushToast, refreshAll, requestRecommendation, syncDerivedState]
+  );
+
+  const loadDecisionDetails = useCallback(async (alertId: string) => {
+    setDecisionLoadingMap((prev) => ({ ...prev, [alertId]: true }));
+    try {
+      const [impactRes, simRes] = await Promise.allSettled([
+        api.getAlertImpact(alertId),
+        api.simulateInterventions({ alert_id: alertId }),
+      ]);
+
+      if (impactRes.status === "fulfilled") {
+        setImpactCache((prev) => ({ ...prev, [alertId]: impactRes.value }));
+      }
+      if (simRes.status === "fulfilled") {
+        setSimulationCache((prev) => ({ ...prev, [alertId]: simRes.value }));
+      }
+
+      const pendingErr = [impactRes, simRes].find(
+        (r): r is PromiseRejectedResult =>
+          r.status === "rejected" &&
+          r.reason instanceof ApiClientError &&
+          r.reason.isModuleNotImplemented
+      );
+      if (pendingErr) {
+        setDecisionEnginePending(true);
+        setPendingReason((pendingErr.reason as ApiClientError).message);
+      }
+    } finally {
+      setDecisionLoadingMap((prev) => ({ ...prev, [alertId]: false }));
+    }
+  }, []);
 
   const approveSelectedIntervention = useCallback(
     async (
@@ -664,6 +731,7 @@ export function CognisProvider({ children }: { children: ReactNode }) {
       decisionLoadingMap,
       loading,
       refreshing,
+      scenarioSubmitting,
       pollingEnabled,
       setPollingEnabled,
       lastUpdated,
@@ -702,6 +770,7 @@ export function CognisProvider({ children }: { children: ReactNode }) {
       decisionLoadingMap,
       loading,
       refreshing,
+      scenarioSubmitting,
       pollingEnabled,
       lastUpdated,
       connectionStatus,

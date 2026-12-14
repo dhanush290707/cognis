@@ -106,10 +106,11 @@ def test_data_engine_to_ai_engine_live_scenarios():
         reset_simulation()
 
 
-def test_backend_live_mode_telemetry_ai_and_pending_decision_routes(tmp_path, monkeypatch):
-    """Verify USE_MOCK_DATA=false serves real Data/AI routes and keeps Decision routes 501."""
+def test_backend_live_mode_end_to_end_routes(tmp_path, monkeypatch):
+    """Verify USE_MOCK_DATA=false serves complete Data, AI, Decision, and HITL routes."""
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "live_routes.db"))
     monkeypatch.setenv("USE_MOCK_DATA", "false")
+    monkeypatch.setenv("NVIDIA_API_KEY", "")
     monkeypatch.setenv("CORS_ORIGINS", "http://127.0.0.1:5173")
     get_settings.cache_clear()
     reset_simulation()
@@ -131,7 +132,7 @@ def test_backend_live_mode_telemetry_ai_and_pending_decision_routes(tmp_path, mo
             assert dashboard.status_code == 200
             dash_data = dashboard.json()
             assert dash_data["is_mock"] is False
-            assert dash_data["data_source"] == "live_data_and_ai_decision_pending"
+            assert dash_data["data_source"] == "live_pipeline"
             assert len(dash_data["snapshot"]["production_lines"]) == 3
 
             scenario = client.post(
@@ -145,33 +146,55 @@ def test_backend_live_mode_telemetry_ai_and_pending_decision_routes(tmp_path, mo
             assert scenario.status_code == 200
             scen_data = scenario.json()
             assert scen_data["is_mock"] is False
-            assert scen_data["data_source"] == "live_data_and_ai_decision_pending"
+            assert scen_data["data_source"] == "live_pipeline"
             alerts = scen_data["generated_alerts"]
             m_a1_alert = next(
                 a for a in alerts if a["prediction"]["entity_id"] == "M-A1"
             )
+            assert m_a1_alert["status"] == "open"
             assert m_a1_alert["prediction"]["probability"] >= 0.35
-            assert m_a1_alert["interventions"] == []
-            assert m_a1_alert["recommendation"] is None
-            assert m_a1_alert["business_impact"]["expected_financial_loss"] is None
+            assert len(m_a1_alert["interventions"]) >= 3
+            assert m_a1_alert["business_impact"]["estimated_financial_loss"] > 0
+            assert m_a1_alert["business_impact"]["expected_financial_loss"] is not None
 
             alerts_res = client.get("/api/alerts")
             assert alerts_res.status_code == 200
             assert alerts_res.json()["is_mock"] is False
-            assert alerts_res.json()["data_source"] == "live_data_and_ai_decision_pending"
+            assert alerts_res.json()["data_source"] == "live_pipeline"
 
-            # Decision-dependent endpoints MUST return explicit HTTP 501 without fabricating impact
+            # Complete Decision Engine routes must execute cleanly (HTTP 200, never 501)
             impact_res = client.get(f"/api/alerts/{m_a1_alert['alert_id']}/impact")
-            assert impact_res.status_code == 501
-            assert impact_res.json()["error"] == "module_not_implemented"
+            assert impact_res.status_code == 200
+            impact_data = impact_res.json()
+            assert impact_data["is_mock"] is False
+            assert impact_data["data_source"] == "decision_engine"
+            assert impact_data["dependency_path"][0] == "M-A1"
+            assert "LINE-A" in impact_data["dependency_path"]
 
             sim_res = client.post("/api/simulate", json={"alert_id": m_a1_alert["alert_id"]})
-            assert sim_res.status_code == 501
-            assert sim_res.json()["error"] == "module_not_implemented"
+            assert sim_res.status_code == 200
+            sim_data = sim_res.json()
+            assert sim_data["is_mock"] is False
+            assert sim_data["data_source"] == "decision_engine"
+            assert sim_data["best_intervention_id"] is not None
 
             rec_res = client.post("/api/recommend", json={"alert_id": m_a1_alert["alert_id"]})
-            assert rec_res.status_code == 501
-            assert rec_res.json()["error"] == "module_not_implemented"
+            assert rec_res.status_code == 200
+            rec_data = rec_res.json()
+            assert rec_data["is_mock"] is False
+            assert rec_data["data_source"] == "deterministic_fallback"
+            assert rec_data["recommendation"]["recommended_intervention_id"] == sim_data["best_intervention_id"]
+
+            approve_res = client.post(
+                f"/api/alerts/{m_a1_alert['alert_id']}/approve",
+                json={
+                    "intervention_id": sim_data["best_intervention_id"],
+                    "approved_by": "Integration QA",
+                },
+            )
+            assert approve_res.status_code == 200
+            assert approve_res.json()["simulated_only"] is True
+            assert approve_res.json()["new_status"] == "approved"
     finally:
         reset_simulation()
         get_settings.cache_clear()

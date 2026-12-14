@@ -72,6 +72,18 @@ export class ApiClientError extends Error {
   }
 }
 
+export const ENDPOINT_TIMEOUTS_MS = {
+  health: 5000,
+  machines: 8000,
+  dashboard: 10000,
+  alerts: 10000,
+  impact: 8000,
+  scenario: 10000,
+  simulate: 8000,
+  recommend: 30000,
+  approve: 10000,
+} as const;
+
 interface RequestOptions extends RequestInit {
   timeoutMs?: number;
 }
@@ -80,7 +92,7 @@ async function requestJson<T>(
   path: string,
   options: RequestOptions = {}
 ): Promise<T> {
-  const { timeoutMs = 15000, signal: externalSignal, headers, ...rest } = options;
+  const { timeoutMs = 10000, signal: externalSignal, headers, ...rest } = options;
   const controller = new AbortController();
   let timedOut = false;
 
@@ -167,22 +179,34 @@ async function requestJson<T>(
 export const api = {
   async getHealth(signal?: AbortSignal): Promise<HealthResponse> {
     if (USE_LOCAL_MOCK_DATA) return mockHealthResponse;
-    return requestJson<HealthResponse>("/health", { signal, timeoutMs: 8000 });
+    return requestJson<HealthResponse>("/health", {
+      signal,
+      timeoutMs: ENDPOINT_TIMEOUTS_MS.health,
+    });
   },
 
   async getDashboard(signal?: AbortSignal): Promise<DashboardResponse> {
     if (USE_LOCAL_MOCK_DATA) return mockDashboardResponse;
-    return requestJson<DashboardResponse>("/dashboard", { signal });
+    return requestJson<DashboardResponse>("/dashboard", {
+      signal,
+      timeoutMs: ENDPOINT_TIMEOUTS_MS.dashboard,
+    });
   },
 
   async getMachines(signal?: AbortSignal): Promise<MachinesResponse> {
     if (USE_LOCAL_MOCK_DATA) return mockMachinesResponse;
-    return requestJson<MachinesResponse>("/machines", { signal });
+    return requestJson<MachinesResponse>("/machines", {
+      signal,
+      timeoutMs: ENDPOINT_TIMEOUTS_MS.machines,
+    });
   },
 
   async getAlerts(signal?: AbortSignal): Promise<AlertsResponse> {
     if (USE_LOCAL_MOCK_DATA) return mockAlertsResponse;
-    return requestJson<AlertsResponse>("/alerts", { signal });
+    return requestJson<AlertsResponse>("/alerts", {
+      signal,
+      timeoutMs: ENDPOINT_TIMEOUTS_MS.alerts,
+    });
   },
 
   async getAlertImpact(
@@ -192,7 +216,7 @@ export const api = {
     if (USE_LOCAL_MOCK_DATA) return buildMockImpactResponse(alertId);
     return requestJson<AlertImpactResponse>(
       `/alerts/${encodeURIComponent(alertId)}/impact`,
-      { signal }
+      { signal, timeoutMs: ENDPOINT_TIMEOUTS_MS.impact }
     );
   },
 
@@ -205,6 +229,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
       signal,
+      timeoutMs: ENDPOINT_TIMEOUTS_MS.scenario,
     });
   },
 
@@ -217,6 +242,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
       signal,
+      timeoutMs: ENDPOINT_TIMEOUTS_MS.simulate,
     });
   },
 
@@ -229,7 +255,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
       signal,
-      timeoutMs: 30000,
+      timeoutMs: ENDPOINT_TIMEOUTS_MS.recommend,
     });
   },
 
@@ -245,6 +271,7 @@ export const api = {
         method: "POST",
         body: JSON.stringify(payload),
         signal,
+        timeoutMs: ENDPOINT_TIMEOUTS_MS.approve,
       }
     );
   },

@@ -1,4 +1,4 @@
-import { Sparkles } from "lucide-react";
+import { Loader2, Sparkles } from "lucide-react";
 import type { RecommendationEntry } from "../../hooks/useCognisStore";
 import type { RecommendationProvenance } from "../../types";
 import { HUMAN_REVIEW_INTERVENTION_ID } from "../../utils/formatters";
@@ -88,7 +88,28 @@ export function RecommendationPanel({
         </p>
       ) : null}
 
-      {!rec ? (
+      {loading ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mt-4 flex items-center gap-3 rounded-lg border border-teal-200 bg-teal-50/50 p-4 text-xs"
+        >
+          <Loader2
+            className="h-4 w-4 shrink-0 animate-spin text-[#0D9488]"
+            aria-hidden="true"
+          />
+          <div>
+            <p className="font-semibold text-[#10243A]">
+              Generating AI recommendation...
+            </p>
+            <p className="mt-0.5 text-[#64748B]">
+              Requesting grounded NVIDIA Nemotron guidance asynchronously while impact and intervention tables remain interactive.
+            </p>
+          </div>
+        </div>
+      ) : null}
+
+      {!loading && !rec ? (
         <div className="mt-4 rounded-lg border border-dashed border-[#E2E8F0] bg-[#F8FAFC] p-4 text-xs text-[#64748B]">
           <p className="font-medium text-[#10243A]">
             No contextual recommendation generated yet for this alert.
@@ -101,7 +122,7 @@ export function RecommendationPanel({
                 : "NVIDIA API key is not configured on the backend; deterministic fallback will respond."}
           </p>
         </div>
-      ) : (
+      ) : rec ? (
         <div className="mt-4 space-y-4">
           <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -160,7 +181,7 @@ export function RecommendationPanel({
             </div>
           </div>
         </div>
-      )}
+      ) : null}
     </section>
   );
 }

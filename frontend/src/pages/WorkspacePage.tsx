@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   AlertTriangle,
   BrainCircuit,
@@ -76,6 +76,7 @@ export function WorkspacePage() {
     null
   );
   const [approving, setApproving] = useState<boolean>(false);
+  const autoRequestedRecsRef = useRef<Set<string>>(new Set());
 
   const isPartialLivePending =
     dataSource === "live_data_and_ai_decision_pending";
@@ -120,6 +121,10 @@ export function WorkspacePage() {
     filteredAlerts[0] ??
     null;
 
+  const activeRecEntry = activeAlert
+    ? recommendationMap[activeAlert.alert_id]
+    : undefined;
+
   useEffect(() => {
     if (!activeAlert || decisionEnginePending) return;
     if (
@@ -134,6 +139,25 @@ export function WorkspacePage() {
     decisionLoadingMap,
     impactCache,
     loadDecisionDetails,
+  ]);
+
+  useEffect(() => {
+    if (!activeAlert || decisionEnginePending) return;
+    if (
+      !activeAlert.recommendation &&
+      !activeRecEntry?.data &&
+      !activeRecEntry?.loading &&
+      !activeRecEntry?.error &&
+      !autoRequestedRecsRef.current.has(activeAlert.alert_id)
+    ) {
+      autoRequestedRecsRef.current.add(activeAlert.alert_id);
+      void requestRecommendation(activeAlert.alert_id);
+    }
+  }, [
+    activeAlert,
+    activeRecEntry,
+    decisionEnginePending,
+    requestRecommendation,
   ]);
 
   const handleTabKeyDown = (

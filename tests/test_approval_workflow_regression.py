@@ -188,12 +188,32 @@ def test_live_mode_scenario_injection_never_auto_approves(live_mode_client):
     matched = next(a for a in dash["top_alerts"] if a["alert_id"] == alert2["alert_id"])
     assert matched["status"] == "open"
 
-    # Pending Decision Engine in live mode blocks approval cleanly with 501 (never fabricates approval)
-    app_res = client.post(
+    # Invalid intervention ID in live mode must be rejected cleanly with 422
+    bad_res = client.post(
         f"/api/alerts/{alert2['alert_id']}/approve",
         json={"intervention_id": "INT-FAKE", "approved_by": "Supervisor"},
     )
-    assert app_res.status_code == 501
+    assert bad_res.status_code == 422
+
+    # Explicit human approval of a real feasible intervention succeeds and persists
+    feasible_id = next(i["intervention_id"] for i in alert2["interventions"] if i["feasible"])
+    app_res = client.post(
+        f"/api/alerts/{alert2['alert_id']}/approve",
+        json={"intervention_id": feasible_id, "approved_by": "Supervisor"},
+    )
+    assert app_res.status_code == 200
+    assert app_res.json()["new_status"] == "approved"
+    assert app_res.json()["simulated_only"] is True
+
+    # A subsequent scenario injection on the same entity starts OPEN again (never inherits APPROVED)
+    res3 = client.post(
+        "/api/scenario",
+        json={"scenario_type": "machine_degradation", "entity_id": "M-A1", "severity": 0.92},
+    )
+    assert res3.status_code == 200
+    alert3 = next(a for a in res3.json()["generated_alerts"] if a["prediction"]["entity_id"] == "M-A1")
+    assert alert3["alert_id"] != alert2["alert_id"]
+    assert alert3["status"] == "open"
 
 
 def test_backend_validates_intervention_feasibility_and_alert_identity(mock_mode_client):

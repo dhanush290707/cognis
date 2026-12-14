@@ -5,6 +5,7 @@ import {
   ClipboardCheck,
   Cpu,
   FlaskConical,
+  Loader2,
   RotateCcw,
   Users,
 } from "lucide-react";
@@ -66,6 +67,8 @@ export function SimulationLabPage() {
     machines,
     alerts,
     isMockMode,
+    scenarioSubmitting,
+    recommendationMap,
     triggerScenario,
     refreshAll,
     openAlertInWorkspace,
@@ -123,6 +126,7 @@ export function SimulationLabPage() {
   }, [machines, snapshot]);
 
   const handleInject = async (type: ScenarioType) => {
+    if (scenarioSubmitting || submittingType !== null) return;
     const options = optionsByScenario[type];
     const entityId = entitySelections[type] ?? options[0]?.id ?? "";
     if (!entityId) return;
@@ -140,6 +144,7 @@ export function SimulationLabPage() {
       const message =
         err instanceof Error ? err.message : "Failed to inject scenario.";
       setSubmitError(message);
+      setLastResult(null);
       pushToast({
         tone: "error",
         title: "Scenario Injection Failed",
@@ -252,7 +257,11 @@ export function SimulationLabPage() {
                             [type]: e.target.value,
                           }))
                         }
-                        disabled={options.length === 0 || submittingType !== null}
+                        disabled={
+                          options.length === 0 ||
+                          submittingType !== null ||
+                          scenarioSubmitting
+                        }
                         className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1.5 text-xs font-medium text-[#10243A] disabled:opacity-50"
                       >
                         {options.length === 0 ? (
@@ -300,7 +309,9 @@ export function SimulationLabPage() {
 
                 <button
                   type="button"
-                  disabled={!selectedId || submittingType !== null}
+                  disabled={
+                    !selectedId || submittingType !== null || scenarioSubmitting
+                  }
                   onClick={() => void handleInject(type)}
                   className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#0D9488] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#0F766E] disabled:cursor-not-allowed disabled:opacity-50"
                 >
@@ -362,6 +373,12 @@ export function SimulationLabPage() {
               {matchedResultAlert.prediction.contributing_factors[0] ??
                 "Disruption detected."}
             </p>
+            {recommendationMap[matchedResultAlert.alert_id]?.loading ? (
+              <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-[#0D9488]">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                <span>Generating AI recommendation...</span>
+              </p>
+            ) : null}
           </div>
         ) : (
           <p className="mt-3 text-xs text-[#64748B]">

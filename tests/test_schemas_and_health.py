@@ -143,8 +143,10 @@ def test_mock_endpoints_smoke(client: TestClient):
     assert approve_res.json()["new_status"] == "approved"
 
 
-def test_unimplemented_engines_do_not_fake_inference(tmp_path, monkeypatch):
-    """Verify incomplete modules raise NotImplementedError, missing models fail loudly, and live mode returns HTTP 501."""
+def test_live_engines_and_missing_models_fail_loudly(tmp_path, monkeypatch):
+    """Verify missing AI models fail loudly and integrated live Decision + Backend routes return 200."""
+    from data_engine.simulator import reset_simulation
+
     snapshot = build_mock_snapshot()
     pred = PredictionResult(
         entity_id="M-A1",
@@ -158,25 +160,33 @@ def test_unimplemented_engines_do_not_fake_inference(tmp_path, monkeypatch):
     )
     with pytest.raises(ModelArtifactMissingError):
         predict_disruptions(snapshot, models_dir=tmp_path / "missing_models")
-    with pytest.raises(NotImplementedError):
-        calculate_business_impact(pred, snapshot)
-    with pytest.raises(NotImplementedError):
-        analyze_plant(snapshot)
+
+    impact = calculate_business_impact(pred, snapshot)
+    assert impact.affected_production_lines == ["LINE-A"]
+    assert impact.estimated_financial_loss > 0
 
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "live_test.db"))
     monkeypatch.setenv("USE_MOCK_DATA", "false")
+    monkeypatch.setenv("NVIDIA_API_KEY", "")
     get_settings.cache_clear()
+    reset_simulation()
 
-    app = create_app()
-    with TestClient(app) as live_client:
-        dash = live_client.get("/api/dashboard")
-        assert dash.status_code == 200
-        assert dash.json()["is_mock"] is False
-        assert dash.json()["data_source"] == "live_data_and_ai_decision_pending"
+    try:
+        alerts = analyze_plant(snapshot)
+        assert isinstance(alerts, list)
 
-        wf = live_client.post("/api/workflow/run")
-        assert wf.status_code == 501
-        err = wf.json()
-        assert err["error"] == "module_not_implemented"
+        app = create_app()
+        with TestClient(app) as live_client:
+            dash = live_client.get("/api/dashboard")
+            assert dash.status_code == 200
+            assert dash.json()["is_mock"] is False
+            assert dash.json()["data_source"] == "live_pipeline"
 
-    get_settings.cache_clear()
+            wf = live_client.post("/api/workflow/run")
+            assert wf.status_code == 200
+            body = wf.json()
+            assert body["is_mock"] is False
+            assert body["data_source"] == "live_pipeline"
+    finally:
+        reset_simulation()
+        get_settings.cache_clear()
