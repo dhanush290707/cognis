@@ -33,17 +33,6 @@ CUSTOMER_ORDER_IDS = ("ORD-101", "ORD-102", "ORD-103", "ORD-104", "ORD-105")
 
 # Machine learning dataset contract
 ML_TARGET_COLUMN = "failure_within_60min"
-MACHINE_HISTORY_COLUMNS = (
-    "machine_id",
-    "production_line_id",
-    "timestamp",
-    "temperature_c",
-    "vibration_mm_s",
-    "operating_hours",
-    "hours_since_maintenance",
-    "cycle_time_seconds",
-    "failure_within_60min",
-)
 ML_FEATURE_COLUMNS = (
     "temperature_c",
     "vibration_mm_s",

@@ -27,9 +27,8 @@ Hackathon constraints: **5 developers · 3 hours · independent feature branches
   - `run_ai_pipeline(snapshot)`: Unified prediction + anomaly merge.
 
 ### Member 2 — Data Engine (`feature/data-engine`)
-- **Owned Files:** `data_engine/` (`generate_data.py`, `simulator.py`, `repository.py`)
+- **Owned Files:** `data_engine/` (`simulator.py`, `repository.py`)
 - **Core Deliverables:**
-  - `generate_training_data(num_records, seed)`: Generates chronological synthetic telemetry CSV with future-event `failure_within_60min` target into `data_engine/datasets/`.
   - `get_plant_snapshot()`: Returns live simulated `PlantSnapshot` across 3 lines, 9 machines, 3 materials, 3 shifts, quality, and 5 orders.
   - `inject_scenario(scenario_type, entity_id)`: Injects machine degradation, material shortage, workforce shortage, or quality deviation into simulated state.
 
