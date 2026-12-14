@@ -99,9 +99,9 @@ Canonical Python models live in `shared/schemas.py` and `shared/enums.py`. Match
 
 ---
 
-## 3. ML Training Dataset Contract (`data_engine/generate_data.py`)
+## 3. ML Training Dataset Contract (`shared.constants`)
 
-### Columns
+### Extended Plant-Wide Feature Columns (`shared.constants.ML_FEATURE_COLUMNS`)
 - Metadata: `timestamp` (ISO 8601), `machine_id`, `production_line_id`
 - Features (`shared.constants.ML_FEATURE_COLUMNS`):
   - `temperature_c` (°C)

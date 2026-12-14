@@ -16,6 +16,17 @@ MACHINE_IDS = (
     "M-C2",
     "M-C3",
 )
+MACHINE_LINE_MAP = {
+    "M-A1": "LINE-A",
+    "M-A2": "LINE-A",
+    "M-A3": "LINE-A",
+    "M-B1": "LINE-B",
+    "M-B2": "LINE-B",
+    "M-B3": "LINE-B",
+    "M-C1": "LINE-C",
+    "M-C2": "LINE-C",
+    "M-C3": "LINE-C",
+}
 MATERIAL_IDS = ("MAT-STEEL", "MAT-POLYMER", "MAT-ELECTRONICS")
 SHIFT_IDS = ("SHIFT-MORNING", "SHIFT-AFTERNOON", "SHIFT-NIGHT")
 CUSTOMER_ORDER_IDS = ("ORD-101", "ORD-102", "ORD-103", "ORD-104", "ORD-105")

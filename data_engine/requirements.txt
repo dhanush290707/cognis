@@ -1,0 +1,4 @@
+# Data Engine dependencies (subset of the root requirements.txt)
+pandas>=2.2.0
+numpy>=2.1.0
+Faker>=25.0.0
