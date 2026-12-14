@@ -23,6 +23,7 @@ from backend.database import get_session, init_db
 from backend.models.database_models import (
     get_alert_record,
     get_intervention_history,
+    get_latest_scenario_epochs_by_entity,
     get_latest_snapshot_record,
     list_alert_records,
     record_intervention_approval,
@@ -41,6 +42,7 @@ from shared.schemas import (
     AIRecommendation,
     AlertImpactResponse,
     ApproveInterventionResponse,
+    BusinessImpact,
     DashboardKPIs,
     DashboardResponse,
     DisruptionAlert,
@@ -115,6 +117,7 @@ class IntegrationService:
         allow_mock: bool | None = None,
         snapshot_override: PlantSnapshot | None = None,
         persist: bool = True,
+        require_decision: bool = True,
     ) -> WorkflowResponse:
         """Execute all 10 steps of the PlantPulse AI workflow and return complete results."""
         settings = get_settings()
@@ -142,34 +145,55 @@ class IntegrationService:
         steps_completed.append("2_3_ai_predictions_and_anomalies")
 
         # STEP 4, 5, 6, 7: Pass predictions to Decision Engine -> impact, interventions, ranking
-        alerts, dec_is_mock, dec_source = decision_service.evaluate_disruptions(
-            predictions, snapshot, allow_mock=use_mock
-        )
-        is_mock = is_mock or dec_is_mock
-        steps_completed.append("4_5_6_7_decision_impact_and_interventions")
+        decision_pending = False
+        try:
+            alerts, dec_is_mock, dec_source = decision_service.evaluate_disruptions(
+                predictions, snapshot, allow_mock=use_mock
+            )
+            is_mock = is_mock or dec_is_mock
+            steps_completed.append("4_5_6_7_decision_impact_and_interventions")
+        except NotImplementedError:
+            if require_decision or use_mock:
+                raise
+            decision_pending = True
+            dec_source = "decision_engine_pending"
+            alerts = self._build_decision_pending_alerts(predictions, snapshot)
+            steps_completed.append("4_5_6_7_decision_engine_pending")
+
+        # Ensure every alert carries a deterministic per-episode identity before DB upsert/LLM
+        scenario_epochs: dict[str, int] = {}
+        if persist:
+            init_db(settings.database_path)
+            with get_session(settings.database_path) as session:
+                scenario_epochs = get_latest_scenario_epochs_by_entity(session)
+        alerts = self._assign_episode_alert_ids(alerts, scenario_epochs)
 
         # STEP 8: Generate AI natural-language recommendation for high-priority alerts
         enriched_alerts: list[DisruptionAlert] = []
-        for idx, alert in enumerate(alerts):
-            should_explain = (
-                idx == 0
-                or alert.prediction.risk_level in (RiskLevel.CRITICAL, RiskLevel.HIGH)
-            )
-            if should_explain and alert.recommendation is None:
-                try:
-                    rec, rec_is_mock, _ = ai_service.generate_recommendation(
-                        alert.prediction,
-                        alert.business_impact,
-                        alert.interventions,
-                        allow_mock=use_mock,
-                    )
-                    is_mock = is_mock or rec_is_mock
-                    alert = alert.model_copy(update={"recommendation": rec})
-                except NotImplementedError:
-                    # Live ML/Decision succeeded while optional LLM is unimplemented
-                    pass
-            enriched_alerts.append(alert)
-        steps_completed.append("8_ai_recommendations_generated")
+        if decision_pending:
+            enriched_alerts = list(alerts)
+            steps_completed.append("8_ai_recommendations_pending_decision_engine")
+        else:
+            for idx, alert in enumerate(alerts):
+                should_explain = (
+                    idx == 0
+                    or alert.prediction.risk_level in (RiskLevel.CRITICAL, RiskLevel.HIGH)
+                )
+                if should_explain and alert.recommendation is None:
+                    try:
+                        rec, rec_is_mock, _ = ai_service.generate_recommendation(
+                            alert.prediction,
+                            alert.business_impact,
+                            alert.interventions,
+                            allow_mock=use_mock,
+                        )
+                        is_mock = is_mock or rec_is_mock
+                        alert = alert.model_copy(update={"recommendation": rec})
+                    except NotImplementedError:
+                        # Live ML/Decision succeeded while optional LLM is unimplemented
+                        pass
+                enriched_alerts.append(alert)
+            steps_completed.append("8_ai_recommendations_generated")
 
         # STEP 9: Persist snapshot and alerts to SQLite
         if persist:
@@ -185,11 +209,12 @@ class IntegrationService:
         kpis = compute_kpis(snapshot, enriched_alerts)
         steps_completed.append("10_response_ready")
 
-        resolved_source = (
-            "mock_scaffold_data"
-            if is_mock
-            else "live_pipeline"
-        )
+        if is_mock:
+            resolved_source = "mock_scaffold_data"
+        elif decision_pending:
+            resolved_source = "live_data_and_ai_decision_pending"
+        else:
+            resolved_source = "live_pipeline"
 
         return WorkflowResponse(
             is_mock=is_mock,
@@ -203,12 +228,89 @@ class IntegrationService:
                 "data_source_detail": data_source,
                 "ai_source_detail": ai_source,
                 "decision_source_detail": dec_source,
+                "decision_engine_pending": decision_pending,
             },
         )
 
+    @staticmethod
+    def _assign_episode_alert_ids(
+        alerts: list[DisruptionAlert],
+        scenario_epochs: dict[str, int],
+    ) -> list[DisruptionAlert]:
+        """Assign deterministic alert IDs scoped by entity scenario epoch.
+
+        Prevents newly injected scenario disruptions from colliding with and
+        inheriting APPROVED status from prior alerts on the same entity, while
+        keeping passive polling idempotent within the same incident episode.
+        """
+        counts: dict[tuple[str, str], int] = {}
+        keyed: list[DisruptionAlert] = []
+        for alert in alerts:
+            pred = alert.prediction
+            pair = (pred.entity_id, pred.disruption_type.value)
+            occ = counts.get(pair, 0) + 1
+            counts[pair] = occ
+            epoch = scenario_epochs.get(pred.entity_id, 0)
+            epoch_segment = f"-S{epoch:02d}" if epoch > 0 else ""
+            alert_id = (
+                f"ALT-{pred.entity_id}-{pred.disruption_type.value[:3].upper()}"
+                f"{epoch_segment}-{occ:02d}"
+            )
+            if alert.alert_id != alert_id:
+                alert = alert.model_copy(update={"alert_id": alert_id})
+            keyed.append(alert)
+        return keyed
+
+    @staticmethod
+    def _build_decision_pending_alerts(
+        predictions: list, snapshot: PlantSnapshot
+    ) -> list[DisruptionAlert]:
+        """Wrap real AI predictions into DisruptionAlerts without fabricating Decision outputs."""
+        risk_rank = {
+            RiskLevel.CRITICAL: 4,
+            RiskLevel.HIGH: 3,
+            RiskLevel.MEDIUM: 2,
+            RiskLevel.LOW: 1,
+        }
+        now = snapshot.timestamp or datetime.now(timezone.utc)
+        empty_impact = BusinessImpact(
+            affected_production_lines=[],
+            affected_customer_orders=[],
+            estimated_downtime_hours=0.0,
+            estimated_units_lost=0.0,
+            estimated_financial_loss=0.0,
+            expected_financial_loss=None,
+        )
+        sorted_preds = sorted(
+            predictions,
+            key=lambda p: (
+                risk_rank.get(p.risk_level, 0),
+                p.probability if p.probability is not None else -1.0,
+            ),
+            reverse=True,
+        )
+        counts: dict[tuple[str, str], int] = {}
+        alerts: list[DisruptionAlert] = []
+        for pred in sorted_preds:
+            pair = (pred.entity_id, pred.disruption_type.value)
+            occ = counts.get(pair, 0) + 1
+            counts[pair] = occ
+            alerts.append(
+                DisruptionAlert(
+                    alert_id=f"ALT-{pred.entity_id}-{pred.disruption_type.value[:3].upper()}-{occ:02d}",
+                    prediction=pred,
+                    business_impact=empty_impact.model_copy(),
+                    interventions=[],
+                    recommendation=None,
+                    status=AlertStatus.OPEN,
+                    created_at=now,
+                )
+            )
+        return alerts
+
     def get_dashboard(self) -> DashboardResponse:
-        """Build DashboardResponse via the end-to-end workflow."""
-        wf = self.run_end_to_end_workflow()
+        """Build DashboardResponse via the end-to-end workflow (allows pending Decision Engine)."""
+        wf = self.run_end_to_end_workflow(require_decision=False)
         return DashboardResponse(
             is_mock=wf.is_mock,
             data_source=wf.data_source,
@@ -224,8 +326,8 @@ class IntegrationService:
         return machines, is_mock, label
 
     def get_alerts(self) -> tuple[list[DisruptionAlert], bool, str]:
-        """Run pipeline and return prioritized DisruptionAlerts."""
-        wf = self.run_end_to_end_workflow()
+        """Run pipeline and return prioritized DisruptionAlerts (allows pending Decision Engine)."""
+        wf = self.run_end_to_end_workflow(require_decision=False)
         return wf.alerts, wf.is_mock, wf.data_source
 
     def get_alert_impact(self, alert_id: str) -> AlertImpactResponse | None:
@@ -237,7 +339,7 @@ class IntegrationService:
             snapshot = get_latest_snapshot_record(session)
 
         if alert is None:
-            wf = self.run_end_to_end_workflow()
+            wf = self.run_end_to_end_workflow(require_decision=False)
             alert = next((a for a in wf.alerts if a.alert_id == alert_id), None)
             snapshot = wf.snapshot
 
@@ -281,6 +383,7 @@ class IntegrationService:
             allow_mock=is_mock,
             snapshot_override=snapshot,
             persist=True,
+            require_decision=False,
         )
         return ScenarioResponse(
             is_mock=wf.is_mock,
@@ -308,7 +411,7 @@ class IntegrationService:
             snapshot = get_latest_snapshot_record(session)
 
         if alert is None:
-            wf = self.run_end_to_end_workflow()
+            wf = self.run_end_to_end_workflow(require_decision=False)
             alert = next((a for a in wf.alerts if a.alert_id == alert_id), None)
             snapshot = wf.snapshot
 
@@ -389,12 +492,19 @@ class IntegrationService:
         notes: str | None = None,
     ) -> ApproveInterventionResponse | None:
         """Approve an intervention in simulated state and persist audit + status in SQLite."""
-        if not can_approve_intervention_id(intervention_id):
+        normalized_alert_id = alert_id.strip()
+        normalized_intervention_id = intervention_id.strip()
+        if not normalized_alert_id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="alert_id must not be blank.",
+            )
+        if not can_approve_intervention_id(normalized_intervention_id):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=(
-                    f"'{HUMAN_REVIEW_INTERVENTION_ID}' cannot be approved or executed as an "
-                    "automated intervention; manual operational review is required."
+                    f"'{HUMAN_REVIEW_INTERVENTION_ID}' or empty intervention IDs cannot be approved "
+                    "or executed as an automated intervention; manual operational review is required."
                 ),
             )
 
@@ -403,24 +513,75 @@ class IntegrationService:
         approved_at = datetime.now(timezone.utc)
 
         with get_session(settings.database_path) as session:
-            alert = get_alert_record(session, alert_id)
+            alert = get_alert_record(session, normalized_alert_id)
+            snapshot = get_latest_snapshot_record(session)
             if alert is None:
                 # Ensure current alerts are seeded in SQLite before lookup
-                wf = self.run_end_to_end_workflow()
-                alert = next((a for a in wf.alerts if a.alert_id == alert_id), None)
+                wf = self.run_end_to_end_workflow(require_decision=False)
+                alert = next(
+                    (a for a in wf.alerts if a.alert_id == normalized_alert_id), None
+                )
+                snapshot = wf.snapshot
 
             if alert is None:
                 return None
 
+            if alert.status in (
+                AlertStatus.APPROVED,
+                AlertStatus.RESOLVED,
+                AlertStatus.DISMISSED,
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=(
+                        f"Alert '{normalized_alert_id}' is '{alert.status.value}' and cannot be approved."
+                    ),
+                )
+
+            candidate_interventions = list(alert.interventions)
+            if not candidate_interventions:
+                if snapshot is None:
+                    snapshot, _, _ = data_service.get_snapshot()
+                candidate_interventions, _, _ = decision_service.simulate_interventions(
+                    alert.prediction,
+                    alert.business_impact,
+                    snapshot,
+                )
+
+            matched = next(
+                (
+                    item
+                    for item in candidate_interventions
+                    if item.intervention_id == normalized_intervention_id
+                ),
+                None,
+            )
+            if matched is None:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=(
+                        f"Intervention '{normalized_intervention_id}' is not valid for alert "
+                        f"'{normalized_alert_id}'."
+                    ),
+                )
+            if not matched.feasible:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail=(
+                        f"Intervention '{normalized_intervention_id}' is infeasible "
+                        f"({matched.feasibility_reason}) and cannot be approved."
+                    ),
+                )
+
             record_intervention_approval(
                 session=session,
-                alert_id=alert_id,
-                intervention_id=intervention_id,
+                alert_id=normalized_alert_id,
+                intervention_id=normalized_intervention_id,
                 approved_by=approved_by,
                 notes=notes,
                 approved_at=approved_at,
             )
-            update_alert_status(session, alert_id, AlertStatus.APPROVED)
+            update_alert_status(session, normalized_alert_id, AlertStatus.APPROVED)
 
         if settings.use_mock_data:
             data_service.update_mock_after_approval(alert.prediction.entity_id)
@@ -428,13 +589,13 @@ class IntegrationService:
         return ApproveInterventionResponse(
             is_mock=settings.use_mock_data,
             data_source="mock_scaffold_data" if settings.use_mock_data else "live_pipeline",
-            alert_id=alert_id,
-            intervention_id=intervention_id,
+            alert_id=normalized_alert_id,
+            intervention_id=normalized_intervention_id,
             new_status=AlertStatus.APPROVED,
             simulated_only=True,
             message=(
-                f"Simulated intervention '{intervention_id}' approved for alert '{alert_id}'. "
-                "No real industrial equipment was modified."
+                f"Simulated intervention '{normalized_intervention_id}' approved for alert "
+                f"'{normalized_alert_id}'. No real industrial equipment was modified."
             ),
             approved_at=approved_at,
         )

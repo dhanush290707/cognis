@@ -18,9 +18,22 @@ RAW_DIR = DATASETS_DIR / "raw"
 PROCESSED_DIR = DATASETS_DIR / "processed"
 PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
 
-# The UCI AI4I 2020 dataset ships inside a nested folder whose name contains
-# '+' characters, so resolve it recursively instead of hardcoding the name.
-AI4I_CSV = next(RAW_DIR.rglob("ai4i2020.csv"))
+# Optional reference dataset path (UCI AI4I 2020 is only needed by
+# ``data_engine.preprocess`` and is resolved lazily at runtime).
+def get_ai4i_csv(raw_dir: Path | None = None) -> Path:
+    """Resolve the optional raw AI4I 2020 CSV lazily for preprocessing."""
+    search_root = raw_dir if raw_dir is not None else RAW_DIR
+    match = next(search_root.rglob("ai4i2020.csv"), None) if search_root.exists() else None
+    if match is None:
+        raise FileNotFoundError(
+            f"Optional reference dataset 'ai4i2020.csv' not found under '{search_root}'. "
+            "Place the UCI AI4I 2020 CSV under data_engine/datasets/raw/ before running "
+            "data_engine.preprocess, or use data_engine.generate_data for synthetic generation."
+        )
+    return match
+
+
+AI4I_CSV: Path | None = next(RAW_DIR.rglob("ai4i2020.csv"), None) if RAW_DIR.exists() else None
 
 # ---------------------------------------------------------------------------
 # Generation settings

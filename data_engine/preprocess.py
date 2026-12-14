@@ -27,7 +27,7 @@ from data_engine.generate_data import generate_machine_history
 
 def load_ai4i_dataset(path: str | Path | None = None) -> pd.DataFrame:
     """Load the raw AI4I 2020 predictive maintenance CSV."""
-    csv_path = Path(path) if path else config.AI4I_CSV
+    csv_path = Path(path) if path else config.get_ai4i_csv()
     # The file has a UTF-8 BOM; pandas handles it via utf-8-sig
     return pd.read_csv(csv_path, encoding="utf-8-sig")
 

@@ -253,3 +253,14 @@ def record_scenario_event(
     session.commit()
     session.refresh(record)
     return record
+
+
+def get_latest_scenario_epochs_by_entity(session: Session) -> dict[str, int]:
+    """Return the latest scenario event ID (episode counter) per entity_id."""
+    stmt = select(ScenarioEventRecord.entity_id, ScenarioEventRecord.id).order_by(
+        ScenarioEventRecord.id
+    )
+    epochs: dict[str, int] = {}
+    for entity_id, event_id in session.execute(stmt).all():
+        epochs[entity_id] = int(event_id)
+    return epochs

@@ -126,7 +126,9 @@ def test_mock_endpoints_smoke(client: TestClient):
 
     simulate_res = client.post("/api/simulate", json={"alert_id": first_alert_id})
     assert simulate_res.status_code == 200
-    assert len(simulate_res.json()["interventions"]) >= 1
+    interventions = simulate_res.json()["interventions"]
+    assert len(interventions) >= 1
+    feasible_id = next(i["intervention_id"] for i in interventions if i["feasible"])
 
     recommend_res = client.post("/api/recommend", json={"alert_id": first_alert_id})
     assert recommend_res.status_code == 200
@@ -134,7 +136,7 @@ def test_mock_endpoints_smoke(client: TestClient):
 
     approve_res = client.post(
         f"/api/alerts/{first_alert_id}/approve",
-        json={"intervention_id": "INT-MOCK-001", "approved_by": "QA Test"},
+        json={"intervention_id": feasible_id, "approved_by": "QA Test"},
     )
     assert approve_res.status_code == 200
     assert approve_res.json()["simulated_only"] is True
@@ -167,9 +169,14 @@ def test_unimplemented_engines_do_not_fake_inference(tmp_path, monkeypatch):
 
     app = create_app()
     with TestClient(app) as live_client:
-        res = live_client.get("/api/dashboard")
-        assert res.status_code == 501
-        err = res.json()
+        dash = live_client.get("/api/dashboard")
+        assert dash.status_code == 200
+        assert dash.json()["is_mock"] is False
+        assert dash.json()["data_source"] == "live_data_and_ai_decision_pending"
+
+        wf = live_client.post("/api/workflow/run")
+        assert wf.status_code == 501
+        err = wf.json()
         assert err["error"] == "module_not_implemented"
 
     get_settings.cache_clear()

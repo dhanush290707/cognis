@@ -243,3 +243,25 @@ export interface ApproveInterventionResponse {
   message: string;
   approved_at: string;
 }
+
+export interface TelemetrySamplePoint {
+  timestamp: string;
+  label: string;
+  temperature_c: number;
+  vibration_mm_s: number;
+  cycle_time_seconds: number;
+  line_actual_units_per_hour: number | null;
+}
+
+export type RecommendationProvenance =
+  | "nvidia_nemotron"
+  | "deterministic_fallback"
+  | "mock_adapter"
+  | "unavailable";
+
+export interface ToastMessage {
+  id: string;
+  tone: "info" | "success" | "warning" | "error";
+  title: string;
+  description?: string;
+}

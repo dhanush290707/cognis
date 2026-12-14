@@ -414,6 +414,38 @@ export function buildMockImpactResponse(alertId: string): AlertImpactResponse {
 export function buildMockScenarioResponse(
   payload: ScenarioRequest
 ): ScenarioResponse {
+  const now = new Date().toISOString();
+  const disruptionMap = {
+    machine_degradation: "machine_failure",
+    material_shortage: "material_shortage",
+    workforce_shortage: "workforce_shortage",
+    quality_deviation: "quality_deviation",
+  } as const;
+  const severity = payload.severity ?? 0.85;
+  const freshAlert = {
+    ...mockDashboardResponse.top_alerts[0],
+    alert_id: `ALT-MOCK-SCENARIO-${payload.entity_id}-${Date.now()}`,
+    prediction: {
+      entity_id: payload.entity_id,
+      disruption_type: disruptionMap[payload.scenario_type],
+      probability:
+        payload.scenario_type === "machine_degradation"
+          ? Math.min(0.95, Math.max(0.5, severity))
+          : null,
+      anomaly_score:
+        payload.scenario_type === "machine_degradation" ? -0.18 : null,
+      prediction_window_minutes: 60,
+      risk_level: severity >= 0.75 ? ("critical" as const) : ("high" as const),
+      contributing_factors: [
+        `MOCK_SCAFFOLD: Simulated ${payload.scenario_type} injected on ${payload.entity_id}`,
+      ],
+      timestamp: now,
+    },
+    recommendation: null,
+    status: "open" as const,
+    created_at: now,
+  };
+
   return {
     is_mock: true,
     data_source: "frontend_mock_scaffold",
@@ -421,7 +453,7 @@ export function buildMockScenarioResponse(
     entity_id: payload.entity_id,
     message: `Mock scenario '${payload.scenario_type}' triggered on '${payload.entity_id}'.`,
     snapshot: mockDashboardResponse.snapshot,
-    generated_alerts: mockDashboardResponse.top_alerts,
+    generated_alerts: [freshAlert, ...mockDashboardResponse.top_alerts],
   };
 }
 

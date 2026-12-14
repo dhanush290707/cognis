@@ -73,6 +73,12 @@ class DataService:
 
         if _DATA_ENGINE_IMPORTED and _real_get_plant_snapshot is not None:
             snapshot = _real_get_plant_snapshot()
+            try:
+                from data_engine.repository import OperationalRepository
+
+                OperationalRepository().save_snapshot(snapshot)
+            except (ImportError, NotImplementedError, OSError):
+                pass
             return snapshot, False, "data_engine"
 
         detail = f" ({_DATA_ENGINE_IMPORT_ERROR})" if _DATA_ENGINE_IMPORT_ERROR else ""
@@ -116,7 +122,19 @@ class DataService:
             return snapshot, True, MOCK_ADAPTER_SOURCE
 
         if _DATA_ENGINE_IMPORTED and _real_inject_scenario is not None:
-            snapshot = _real_inject_scenario(scenario_type, entity_id)
+            import inspect
+
+            sig = inspect.signature(_real_inject_scenario)
+            if "severity" in sig.parameters:
+                snapshot = _real_inject_scenario(scenario_type, entity_id, severity=severity)
+            else:
+                snapshot = _real_inject_scenario(scenario_type, entity_id)
+            try:
+                from data_engine.repository import OperationalRepository
+
+                OperationalRepository().save_snapshot(snapshot)
+            except (ImportError, NotImplementedError, OSError):
+                pass
             return snapshot, False, "data_engine"
 
         detail = f" ({_DATA_ENGINE_IMPORT_ERROR})" if _DATA_ENGINE_IMPORT_ERROR else ""

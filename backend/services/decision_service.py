@@ -143,10 +143,14 @@ class DecisionService:
         graph = self._build_mock_graph(snapshot)
         now = snapshot.timestamp or datetime.now(timezone.utc)
         alerts: list[DisruptionAlert] = []
-        for idx, pred in enumerate(predictions, start=1):
+        occurrence_counts: dict[tuple[str, str], int] = {}
+        for pred in predictions:
+            key = (pred.entity_id, pred.disruption_type.value)
+            occ = occurrence_counts.get(key, 0) + 1
+            occurrence_counts[key] = occ
             impact, _ = self._mock_calculate_impact(pred, snapshot, graph)
             interventions = self._mock_simulate_interventions(pred, impact, snapshot)
-            alert_id = f"ALT-{pred.entity_id}-{pred.disruption_type.value[:3].upper()}-{idx:02d}"
+            alert_id = f"ALT-{pred.entity_id}-{pred.disruption_type.value[:3].upper()}-{occ:02d}"
             alerts.append(
                 DisruptionAlert(
                     alert_id=alert_id,

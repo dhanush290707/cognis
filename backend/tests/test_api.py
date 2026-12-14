@@ -196,15 +196,22 @@ def test_workflow_machines_and_error_handling(api_client):
 
 
 def test_live_mode_reports_501_when_engines_not_implemented(tmp_path, monkeypatch):
-    """Verify live mode never silently fabricates predictions when engines are unimplemented."""
+    """Verify live mode serves telemetry & AI alerts while pending Decision routes return 501."""
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "live.db"))
     monkeypatch.setenv("USE_MOCK_DATA", "false")
     get_settings.cache_clear()
 
     app = create_app()
     with TestClient(app) as client:
-        res = client.get("/api/dashboard")
-        assert res.status_code == 501
-        assert res.json()["error"] == "module_not_implemented"
+        dash = client.get("/api/dashboard")
+        assert dash.status_code == 200
+        dash_body = dash.json()
+        assert dash_body["is_mock"] is False
+        assert dash_body["data_source"] == "live_data_and_ai_decision_pending"
+        assert len(dash_body["snapshot"]["machine_readings"]) == 9
+
+        wf = client.post("/api/workflow/run")
+        assert wf.status_code == 501
+        assert wf.json()["error"] == "module_not_implemented"
 
     get_settings.cache_clear()

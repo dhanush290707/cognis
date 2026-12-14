@@ -1,5 +1,5 @@
 /**
- * Shared TypeScript enums matching shared/enums.py.
+ * Shared TypeScript enums matching shared/enums.py + UI navigation identifiers.
  * Owned by: Member 5 — Frontend.
  */
 
@@ -32,3 +32,12 @@ export type ScenarioType =
   | "quality_deviation";
 
 export type OrderPriority = "low" | "medium" | "high" | "critical";
+
+export type PageId =
+  | "overview"
+  | "monitoring"
+  | "workspace"
+  | "simulation"
+  | "system";
+
+export type WorkspaceTabId = "overview" | "evidence" | "interventions";
