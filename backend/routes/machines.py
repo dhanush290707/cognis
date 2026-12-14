@@ -5,10 +5,8 @@ Owned by: Member 4 — Backend.
 
 from fastapi import APIRouter
 
-from backend.config import get_settings
-from backend.services.orchestrator import MOCK_DATA_SOURCE_LABEL, build_mock_snapshot
-from data_engine.simulator import get_plant_snapshot
-from shared.schemas import MachinesResponse
+from backend.schemas import MachinesResponse
+from backend.services.integration_service import integration_service
 
 router = APIRouter(tags=["Machines"])
 
@@ -16,20 +14,10 @@ router = APIRouter(tags=["Machines"])
 @router.get("/machines", response_model=MachinesResponse)
 def get_machines() -> MachinesResponse:
     """Return latest machine telemetry readings across all production lines."""
-    settings = get_settings()
-    if settings.use_mock_data:
-        snapshot = build_mock_snapshot()
-        return MachinesResponse(
-            is_mock=True,
-            data_source=MOCK_DATA_SOURCE_LABEL,
-            machines=snapshot.machine_readings,
-            total_count=len(snapshot.machine_readings),
-        )
-
-    snapshot = get_plant_snapshot()
+    machines, is_mock, data_source = integration_service.get_machines()
     return MachinesResponse(
-        is_mock=False,
-        data_source="live_simulator",
-        machines=snapshot.machine_readings,
-        total_count=len(snapshot.machine_readings),
+        is_mock=is_mock,
+        data_source=data_source,
+        machines=machines,
+        total_count=len(machines),
     )

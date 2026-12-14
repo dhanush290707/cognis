@@ -6,10 +6,13 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from ai_engine.model_loader import ModelArtifactMissingError
 from ai_engine.predict import predict_disruptions
 from backend.config import get_settings
 from backend.main import create_app
+from backend.services.data_service import data_service
 from backend.services.orchestrator import analyze_plant, build_mock_snapshot
+from decision_engine.impact import calculate_business_impact
 from shared.enums import DisruptionType, RiskLevel
 from shared.schemas import BusinessImpact, PredictionResult
 
@@ -21,11 +24,13 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("USE_MOCK_DATA", "true")
     monkeypatch.setenv("NVIDIA_API_KEY", "")
     get_settings.cache_clear()
+    data_service.reset_mock_state()
 
     app = create_app()
     with TestClient(app) as test_client:
         yield test_client
 
+    data_service.reset_mock_state()
     get_settings.cache_clear()
 
 
@@ -121,7 +126,9 @@ def test_mock_endpoints_smoke(client: TestClient):
 
     simulate_res = client.post("/api/simulate", json={"alert_id": first_alert_id})
     assert simulate_res.status_code == 200
-    assert len(simulate_res.json()["interventions"]) >= 1
+    interventions = simulate_res.json()["interventions"]
+    assert len(interventions) >= 1
+    feasible_id = next(i["intervention_id"] for i in interventions if i["feasible"])
 
     recommend_res = client.post("/api/recommend", json={"alert_id": first_alert_id})
     assert recommend_res.status_code == 200
@@ -129,30 +136,57 @@ def test_mock_endpoints_smoke(client: TestClient):
 
     approve_res = client.post(
         f"/api/alerts/{first_alert_id}/approve",
-        json={"intervention_id": "INT-MOCK-001", "approved_by": "QA Test"},
+        json={"intervention_id": feasible_id, "approved_by": "QA Test"},
     )
     assert approve_res.status_code == 200
     assert approve_res.json()["simulated_only"] is True
     assert approve_res.json()["new_status"] == "approved"
 
 
-def test_unimplemented_engines_do_not_fake_inference(tmp_path, monkeypatch):
-    """Verify real engine stubs raise NotImplementedError and live mode returns HTTP 501."""
+def test_live_engines_and_missing_models_fail_loudly(tmp_path, monkeypatch):
+    """Verify missing AI models fail loudly and integrated live Decision + Backend routes return 200."""
+    from data_engine.simulator import reset_simulation
+
     snapshot = build_mock_snapshot()
-    with pytest.raises(NotImplementedError):
-        predict_disruptions(snapshot)
-    with pytest.raises(NotImplementedError):
-        analyze_plant(snapshot)
+    pred = PredictionResult(
+        entity_id="M-A1",
+        disruption_type=DisruptionType.MACHINE_FAILURE,
+        probability=0.5,
+        anomaly_score=None,
+        prediction_window_minutes=60,
+        risk_level=RiskLevel.MEDIUM,
+        contributing_factors=[],
+        timestamp=snapshot.timestamp,
+    )
+    with pytest.raises(ModelArtifactMissingError):
+        predict_disruptions(snapshot, models_dir=tmp_path / "missing_models")
+
+    impact = calculate_business_impact(pred, snapshot)
+    assert impact.affected_production_lines == ["LINE-A"]
+    assert impact.estimated_financial_loss > 0
 
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "live_test.db"))
     monkeypatch.setenv("USE_MOCK_DATA", "false")
+    monkeypatch.setenv("NVIDIA_API_KEY", "")
     get_settings.cache_clear()
+    reset_simulation()
 
-    app = create_app()
-    with TestClient(app) as live_client:
-        res = live_client.get("/api/dashboard")
-        assert res.status_code == 501
-        err = res.json()
-        assert err["error"] == "module_not_implemented"
+    try:
+        alerts = analyze_plant(snapshot)
+        assert isinstance(alerts, list)
 
-    get_settings.cache_clear()
+        app = create_app()
+        with TestClient(app) as live_client:
+            dash = live_client.get("/api/dashboard")
+            assert dash.status_code == 200
+            assert dash.json()["is_mock"] is False
+            assert dash.json()["data_source"] == "live_pipeline"
+
+            wf = live_client.post("/api/workflow/run")
+            assert wf.status_code == 200
+            body = wf.json()
+            assert body["is_mock"] is False
+            assert body["data_source"] == "live_pipeline"
+    finally:
+        reset_simulation()
+        get_settings.cache_clear()

@@ -99,23 +99,26 @@ Canonical Python models live in `shared/schemas.py` and `shared/enums.py`. Match
 
 ---
 
-## 3. ML Training Dataset Contract (`data_engine/generate_data.py`)
+## 3. ML Training Dataset Contract (`data_engine/generate_data.py` & `shared.constants`)
 
-### Columns
-- Metadata: `timestamp` (ISO 8601), `machine_id`, `production_line_id`
-- Features (`shared.constants.ML_FEATURE_COLUMNS`):
+### Machine Telemetry Dataset (`data_engine/datasets/machine_history.csv`)
+- Metadata: `timestamp` (ISO 8601 UTC), `machine_id`, `production_line_id`
+- Core Machine Telemetry Features:
   - `temperature_c` (°C)
-  - `vibration_mm_s` (mm/s)
+  - `vibration_mm_s` (mm/s RMS)
   - `operating_hours` (h)
   - `hours_since_maintenance` (h)
   - `cycle_time_seconds` (s)
-  - `defect_rate` (`[0.0, 1.0]`)
-  - `available_workers_ratio` (`available_workers / required_workers`)
-  - `material_hours_remaining` (`available_quantity / hourly_consumption`)
+- Engineered Rolling Features (`ai_engine/features.py`, 15 total inputs):
+  - `temperature_mean_15m`, `temperature_mean_30m`, `temperature_std_30m`, `temperature_trend_30m`
+  - `vibration_mean_15m`, `vibration_mean_30m`, `vibration_std_30m`, `vibration_trend_30m`
+  - `cycle_time_mean_30m`, `cycle_time_trend_30m`
+- Extended Plant-Wide Feature Contract (`shared.constants.ML_FEATURE_COLUMNS`):
+  - Adds `defect_rate` (`[0.0, 1.0]`), `available_workers_ratio` (`available_workers / required_workers`), `material_hours_remaining` (`available_quantity / hourly_consumption`)
 - Target (`shared.constants.ML_TARGET_COLUMN`):
   - `failure_within_60min` (`0` or `1`)
 
 ### Labeling & Data Leakage Prevention Rules
 1. **Future-Event Target:** `failure_within_60min = 1` **only** if a simulated failure/breakdown event actually occurs within `(t, t + 60 min]` in the synthetic time-series simulation—**never** computed deterministically from instantaneous feature thresholds (which would cause trivial rule memorization).
-2. **Chronological Train/Test Split:** Sort records strictly by `timestamp` ascending and split chronologically (e.g., earliest 80% for training, latest 20% for evaluation). Random row shuffling across time is prohibited to prevent temporal data leakage.
-3. **Isolation Forest Baseline:** Train the anomaly detector exclusively on healthy baseline periods within the training window.
+2. **Chronological Train/Validation/Test Split:** Sort records strictly by `timestamp` ascending and split chronologically (`~70% / 15% / 15%`) with a `60`-minute purge gap at split boundaries. Random row shuffling across time is prohibited to prevent temporal data leakage.
+3. **Isolation Forest Baseline:** Train the anomaly detector exclusively on normal operating periods within the training window (excluding precursors and repair/cooldown intervals).
